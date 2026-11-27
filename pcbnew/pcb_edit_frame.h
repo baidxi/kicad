@@ -626,7 +626,8 @@ public:
      * @param aUpdater is the updater object that was run.
      * @param aRunDragCommand [out] is set to true if a drag command should be run following this call.
      */
-    void OnNetlistChanged( BOARD_NETLIST_UPDATER& aUpdater, bool* aRunDragCommand );
+    void OnNetlistChanged( BOARD_NETLIST_UPDATER& aUpdater, bool* aRunDragCommand,
+                           bool aInteractive = true );
 
     /**
      * Send a message to the schematic editor to try to find schematic counterparts
@@ -655,6 +656,8 @@ public:
      * @param aNetName is the name of a net, or empty string to clear highlight.
      */
     void SendCrossProbeNetName( const wxString& aNetName );
+
+    bool HandleApiRequest( const std::string& aRequest, std::string& aResponse );
 
     void ShowChangedLanguage() override;
 
