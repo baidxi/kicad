@@ -1052,7 +1052,7 @@ BOOST_AUTO_TEST_CASE( SymbolPinOrientationAndInferredTypes )
     writeV3LibraryArchive( archivePath, symbolIndex, std::string(), elibu );
 
     EASYEDAPRO::V3_DOC_PARSER v3( archivePath );
-    BOOST_REQUIRE_NO_THROW( v3.LoadLibrary() );
+    BOOST_REQUIRE_NO_THROW( v3.LoadArLibrary() );
 
     const EASYEDAPRO::V3_DOC_RAW* raw = v3.FindRawDoc( wxS( "SYMBOL" ), wxS( "bq_uuid" ) );
     BOOST_REQUIRE( raw );
@@ -1180,7 +1180,7 @@ BOOST_AUTO_TEST_CASE( RealBQ25883ArchiveAll25Pins )
     }
 
     EASYEDAPRO::V3_DOC_PARSER v3( realArchive );
-    BOOST_REQUIRE_NO_THROW( v3.LoadLibrary() );
+    BOOST_REQUIRE_NO_THROW( v3.LoadArLibrary() );
 
     // find the SYMBOL doc
     const EASYEDAPRO::V3_DOC_RAW* raw = nullptr;
@@ -1246,7 +1246,7 @@ BOOST_AUTO_TEST_CASE( RealLailTypeCArchiveConnectorHeuristic )
     }
 
     EASYEDAPRO::V3_DOC_PARSER v3( realArchive );
-    BOOST_REQUIRE_NO_THROW( v3.LoadLibrary() );
+    BOOST_REQUIRE_NO_THROW( v3.LoadArLibrary() );
 
     const EASYEDAPRO::V3_DOC_RAW* raw = nullptr;
     const auto& symbolDocs = v3.GetRawDocs( wxS( "SYMBOL" ) );
@@ -1310,7 +1310,7 @@ BOOST_AUTO_TEST_CASE( RealMP28167ArchivePinTypes )
     }
 
     EASYEDAPRO::V3_DOC_PARSER v3( realArchive );
-    BOOST_REQUIRE_NO_THROW( v3.LoadLibrary() );
+    BOOST_REQUIRE_NO_THROW( v3.LoadArLibrary() );
 
     const EASYEDAPRO::V3_DOC_RAW* raw = nullptr;
     const auto& symbolDocs = v3.GetRawDocs( wxS( "SYMBOL" ) );
