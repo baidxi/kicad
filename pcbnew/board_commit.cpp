@@ -311,6 +311,21 @@ void BOARD_COMMIT::Push( const wxString& aMessage, int aCommitFlags )
             zone->CacheBoundingBox();
     }
 
+    bool updateTeardrops = false;
+
+    if( m_isBoardEditor && !( aCommitFlags & SKIP_TEARDROPS ) )
+    {
+        std::vector<BOARD_ITEM*> pendingItems;
+
+        for( const COMMIT_LINE& entry : m_entries )
+        {
+            if( entry.m_item && entry.m_item->IsBOARD_ITEM() )
+                pendingItems.push_back( static_cast<BOARD_ITEM*>( entry.m_item ) );
+        }
+
+        updateTeardrops = teardropMgr.InUse( pendingItems );
+    }
+
     for( COMMIT_LINE& entry : m_entries )
     {
         if( !entry.m_item || !entry.m_item->IsBOARD_ITEM() )
@@ -340,7 +355,7 @@ void BOARD_COMMIT::Push( const wxString& aMessage, int aCommitFlags )
                 updateBoardBoundingBox = true;
             }
 
-            if( !( aCommitFlags & SKIP_TEARDROPS ) )
+            if( updateTeardrops )
             {
                 // Teardrops are fitted to the copper around them, so any changed copper item
                 // can invalidate one, not only what a teardrop connects to.
@@ -353,6 +368,15 @@ void BOARD_COMMIT::Push( const wxString& aMessage, int aCommitFlags )
                                 || aItem->Type() == PCB_FOOTPRINT_T
                                 || aItem->Type() == PCB_GROUP_T
                                 || aItem->Type() == PCB_GENERATOR_T )
+                            {
+                                return;
+                            }
+
+                            // These sit on copper layers but carry no copper, and a DRC marker
+                            // would otherwise retire and rebuild the teardrops it lands near
+                            if( aItem->Type() == PCB_MARKER_T
+                                || aItem->Type() == PCB_REFERENCE_IMAGE_T
+                                || aItem->Type() == PCB_POINT_T )
                             {
                                 return;
                             }
@@ -455,6 +479,10 @@ void BOARD_COMMIT::Push( const wxString& aMessage, int aCommitFlags )
                 {
                     if( FOOTPRINT* parentFP = board->GetFirstFootprint() )
                         parentFP->Add( boardItem );
+                }
+                else if( FOOTPRINT* parentFP = boardItem->GetParentFootprint() )
+                {
+                    parentFP->Add( boardItem );
                 }
                 else
                 {
@@ -750,8 +778,8 @@ void BOARD_COMMIT::Push( const wxString& aMessage, int aCommitFlags )
 
         if( PCBNEW_SETTINGS* cfg = GetAppSettings<PCBNEW_SETTINGS>( "pcbnew" ) )
         {
-            if( !staleRuleAreas.empty() && (   cfg->m_Display.m_TrackClearance == SHOW_WITH_VIA_ALWAYS
-                                            || cfg->m_Display.m_PadClearance ) )
+            if( !staleRuleAreas.empty()
+                && ( cfg->m_Display.m_TrackClearance == SHOW_WITH_VIA_ALWAYS || cfg->m_ViewersDisplay.m_PadClearance ) )
             {
                 if( view )
                     view->UpdateCollidingItems( staleRuleAreas, { PCB_TRACE_T, PCB_ARC_T, PCB_VIA_T, PCB_PAD_T } );
@@ -760,10 +788,13 @@ void BOARD_COMMIT::Push( const wxString& aMessage, int aCommitFlags )
 
         if( !staleTeardropPadsAndVias.empty() || !staleTeardropTracks.empty() )
         {
+            size_t entriesBeforeTeardrops = m_entries.size();
+
             teardropMgr.UpdateTeardrops( *this, &staleTeardropPadsAndVias, &staleTeardropTracks );
 
             // UpdateTeardrops() can modify the ratsnest data. So rebuild this ratsnest data
-            connectivity->RecalculateRatsnest( this );
+            if( m_entries.size() != entriesBeforeTeardrops )
+                connectivity->RecalculateRatsnest( this );
         }
 
         // Log undo items for any connectivity or teardrop changes

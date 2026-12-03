@@ -786,7 +786,7 @@ void DRC_ENGINE::compileRules()
     }
 
     m_hasExplicitClearanceRules = false;
-    m_hasGeometryDependentRules = false;
+    m_geometryDependentConstraints.clear();
     m_explicitConstraints.clear();
 
     for( auto& [constraintType, ruleList] : m_constraintMap )
@@ -800,12 +800,8 @@ void DRC_ENGINE::compileRules()
                 if( constraintType == CLEARANCE_CONSTRAINT )
                     m_hasExplicitClearanceRules = true;
 
-                if( !m_hasGeometryDependentRules
-                    && c->condition
-                    && c->condition->HasGeometryDependentFunctions() )
-                {
-                    m_hasGeometryDependentRules = true;
-                }
+                if( c->condition && c->condition->HasGeometryDependentFunctions() )
+                    m_geometryDependentConstraints.insert( constraintType );
             }
         }
     }
@@ -917,6 +913,7 @@ void DRC_ENGINE::InitEngine( const wxFileName& aRulePath )
 
     m_hasExplicitClearanceRules = false;
     m_hasDiffPairClearanceOverrides = false;
+    m_geometryDependentConstraints.clear();
     m_explicitConstraints.clear();
 
     m_board->IncrementTimeStamp();  // Clear board-level caches
@@ -1058,7 +1055,8 @@ DRC_CONSTRAINT DRC_ENGINE::EvalZoneConnection( const BOARD_ITEM* a, const BOARD_
 
 
 DRC_CONSTRAINT DRC_ENGINE::EvalRules( DRC_CONSTRAINT_T aConstraintType, const BOARD_ITEM* a, const BOARD_ITEM* b,
-                                      PCB_LAYER_ID aLayer, REPORTER* aReporter )
+                                      PCB_LAYER_ID aLayer, REPORTER* aReporter,
+                                      DRC_GEOMETRY_INVARIANT_CONDITIONS* aInvariantConditions )
 {
     /*
      * NOTE: all string manipulation MUST BE KEPT INSIDE the REPORT macro.  It absolutely
@@ -1443,6 +1441,17 @@ DRC_CONSTRAINT DRC_ENGINE::EvalRules( DRC_CONSTRAINT_T aConstraintType, const BO
     // each and avoids re-running the (allocation-heavy) expression VM. Only used on the bulk path
     // with no reporter, since the reporter path has reporting side effects.
     std::unordered_map<wxString, bool> conditionCache;
+    DRC_GEOMETRY_INVARIANT_CONDITIONS* invariantConditions = aInvariantConditions;
+
+    if( invariantConditions
+        && ( invariantConditions->m_itemA != a || invariantConditions->m_itemB != b
+             || invariantConditions->m_layer != aLayer ) )
+    {
+        invariantConditions->m_itemA = a;
+        invariantConditions->m_itemB = b;
+        invariantConditions->m_layer = aLayer;
+        invariantConditions->m_results.clear();
+    }
 
     auto reportConstraintHeader =
             [&]( const DRC_ENGINE_CONSTRAINT* c )
@@ -1674,17 +1683,33 @@ DRC_CONSTRAINT DRC_ENGINE::EvalRules( DRC_CONSTRAINT_T aConstraintType, const BO
                 }
                 else
                 {
-                    const wxString& expr = c->condition->GetExpression();
-                    auto            it = conditionCache.find( expr );
+                    auto evaluate =
+                            [&]()
+                            {
+                                const wxString& expr = c->condition->GetExpression();
+                                auto            it = conditionCache.find( expr );
 
-                    if( it != conditionCache.end() )
+                                if( it != conditionCache.end() )
+                                    return it->second;
+
+                                bool matched = c->condition->EvaluateFor( a, b, c->constraint.m_Type, aLayer, r );
+                                conditionCache[expr] = matched;
+                                return matched;
+                            };
+
+                    if( invariantConditions && !c->condition->DependsOnItemGeometry() )
                     {
+                        auto [it, inserted] = invariantConditions->m_results.try_emplace(
+                                std::make_pair( c->condition, c->constraint.m_Type ), false );
+
+                        if( inserted )
+                            it->second = evaluate();
+
                         condMatched = it->second;
                     }
                     else
                     {
-                        condMatched = c->condition->EvaluateFor( a, b, c->constraint.m_Type, aLayer, r );
-                        conditionCache[expr] = condMatched;
+                        condMatched = evaluate();
                     }
                 }
 
@@ -2037,7 +2062,8 @@ DRC_CONSTRAINT DRC_ENGINE::EvalRules( DRC_CONSTRAINT_T aConstraintType, const BO
         // DIFF_PAIR_GAP_CONSTRAINT must also respect CLEARANCE_CONSTRAINTs when called with two items
         if( aConstraintType == DIFF_PAIR_GAP_CONSTRAINT && b != nullptr )
         {
-            DRC_CONSTRAINT clearanceConstraint = EvalRules( CLEARANCE_CONSTRAINT, a, b, aLayer, nullptr );
+            DRC_CONSTRAINT clearanceConstraint =
+                    EvalRules( CLEARANCE_CONSTRAINT, a, b, aLayer, nullptr, aInvariantConditions );
 
             REPORT( "" )
             REPORT( wxString::Format( _( "Resolved minimum clearance: %s." ),
@@ -2079,6 +2105,7 @@ DRC_CONSTRAINT DRC_ENGINE::EvalRules( DRC_CONSTRAINT_T aConstraintType, const BO
         // a/b just changed, so conditions evaluated against the pad must not be reused for the
         // parent footprint.
         conditionCache.clear();
+        invariantConditions = nullptr;
 
         auto it = m_constraintMap.find( aConstraintType );
 
@@ -2603,6 +2630,17 @@ bool DRC_ENGINE::HasRulesForConstraintType( DRC_CONSTRAINT_T constraintID )
 {
     auto it = m_constraintMap.find( constraintID );
     return it != m_constraintMap.end() && !it->second->empty();
+}
+
+
+bool DRC_ENGINE::HasGeometryDependentRules( DRC_CONSTRAINT_T aConstraintType ) const
+{
+    if( m_geometryDependentConstraints.contains( aConstraintType ) )
+        return true;
+
+    // EvalRules folds clearance rules into the diff pair gap
+    return aConstraintType == DIFF_PAIR_GAP_CONSTRAINT
+           && m_geometryDependentConstraints.contains( CLEARANCE_CONSTRAINT );
 }
 
 

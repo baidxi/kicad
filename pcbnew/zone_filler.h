@@ -23,7 +23,9 @@
 #define ZONE_FILLER_H
 
 #include <map>
+#include <set>
 #include <mutex>
+#include <set>
 #include <vector>
 #include <zone.h>
 #include <geometry/rtree/packed_rtree.h>
@@ -60,7 +62,38 @@ public:
 
     bool IsDebug() const { return m_debugZoneFiller; }
 
+    typedef std::set<std::pair<ZONE*, PCB_LAYER_ID>> ZONE_LAYERS;
+
+    /**
+     * Apply each zone's island removal mode to the isolated outlines of @a aIslandsMap.  A zone
+     * that is an island on every layer is an unconnected pour and keeps all of them.  Debug fills
+     * keep their islands on the inner layers.
+     *
+     * @param aRemovedLayers collects the zone layers that lost an outline, if not null.
+     * @param aFullyIsolatedLayers collects the zone layers that are all island, if not null.
+     * @return false if @a aReporter was cancelled.
+     */
+    static bool RemoveIslands( const std::map<ZONE*, std::map<PCB_LAYER_ID, ISOLATED_ISLANDS>>& aIslandsMap,
+                               bool aDebug, PROGRESS_REPORTER* aReporter = nullptr,
+                               ZONE_LAYERS* aRemovedLayers = nullptr, ZONE_LAYERS* aFullyIsolatedLayers = nullptr );
+
+    /**
+     * Stop flashing the via and pad annuli forced flashed by a zone outline that no same-net fill
+     * actually reaches.
+     *
+     * @param aNets limits the pass to these nets, if not null.
+     */
+    static void UnflashUnreachedItems( BOARD* aBoard, const std::set<int>* aNets = nullptr );
+
 private:
+
+    /**
+     * Delete the isolated outlines of a zone layer or flag them as islands, as the zone's island
+     * removal mode asks.
+     *
+     * @return true if any outline was deleted.
+     */
+    static bool RemoveIsolatedIslands( ZONE* aZone, PCB_LAYER_ID aLayer, const ISOLATED_ISLANDS& aIslands );
 
     void addKnockout( BOARD_ITEM* aItem, PCB_LAYER_ID aLayer, int aGap, SHAPE_POLY_SET& aHoles );
 
@@ -69,14 +102,24 @@ private:
 
     void addHoleKnockout( PAD* aPad, int aGap, SHAPE_POLY_SET& aHoles );
 
+    /**
+     * @param aDedupSkipped if non-null, receives the bounding box of each coincident pad or via
+     *                      skipped as a duplicate.
+     */
     void knockoutThermalReliefs( const ZONE* aZone, PCB_LAYER_ID aLayer, SHAPE_POLY_SET& aFill,
                                  std::vector<BOARD_ITEM*>& aThermalConnectionPads, std::vector<PAD*>& aNoConnectionPads,
-                                 std::vector<BOARD_ITEM*>& aSolidConnectionItems );
+                                 std::vector<BOARD_ITEM*>& aSolidConnectionItems,
+                                 std::vector<BOX2I>* aDedupSkipped = nullptr );
 
+    /**
+     * @param aDedupSkipped if non-null, receives the bounding box of each coincident pad, via or
+     *                      track skipped as a duplicate.
+     */
     void buildCopperItemClearances( const ZONE* aZone, PCB_LAYER_ID aLayer,
                                     const std::vector<PAD*>& aNoConnectionPads,
                                     SHAPE_POLY_SET& aHoles,
-                                    bool aIncludeZoneClearances = true );
+                                    bool aIncludeZoneClearances = true,
+                                    std::vector<BOX2I>* aDedupSkipped = nullptr );
 
     /**
      * Build clearance knockout holes for higher-priority zones on different nets.
@@ -122,10 +165,13 @@ private:
                             const SHAPE_POLY_SET& aSmoothedOutline, SHAPE_POLY_SET& aFillPolys );
     /**
      * Constructs a list of all thermal spokes for the given zone.
+     *
+     * @param aSpokeOwners receives, for each spoke, the pad or via it leaves.
      */
     void buildThermalSpokes( const ZONE* box, PCB_LAYER_ID aLayer,
                              const std::vector<BOARD_ITEM*>& aSpokedPadsList,
-                             std::deque<SHAPE_LINE_CHAIN>& aSpokes );
+                             std::deque<SHAPE_LINE_CHAIN>& aSpokes,
+                             std::vector<BOARD_ITEM*>& aSpokeOwners );
 
     /**
      * Build thermal rings for pads in hatch zones.
@@ -236,6 +282,30 @@ private:
                               const FillSnapshot* aSnapshot = nullptr );
 
     /**
+     * Add the spokes the first pass dropped against a higher-priority zone's first-pass fill
+     * when they now land in the final fill (issue 24175).  Runs once all fills are final.
+     * A spoke is only added when the result is the old fill plus clean spoke copper that
+     * touches nothing new; otherwise the fill is left exactly as it is.
+     *
+     * @param aUntrustedLayers are zone layers whose island flags may miss an unconnected outline.
+     */
+    void recoverRejectedSpokes( const std::vector<ZONE*>&                      aZones,
+                                const std::set<std::pair<ZONE*, PCB_LAYER_ID>>& aUntrustedLayers );
+
+    /**
+     * Test copper a recovered spoke adds to aZone on aLayer against other-net items, holes,
+     * fills, keepouts and board edges at their live clearances, and against same-net items
+     * other than aPad it would newly touch.
+     *
+     * @param aPad is the pad the spoke leaves.
+     * @param aAdded is the new copper; it is tested in full.
+     * @param aChangedEdges are edges of the stored polygon the old fill did not have.
+     * @return true if nothing is within clearance.
+     */
+    bool recoveredCopperIsClear( const ZONE* aZone, PCB_LAYER_ID aLayer, const PAD* aPad,
+                                 const SHAPE_POLY_SET& aAdded, const std::vector<SEG>& aChangedEdges ) const;
+
+    /**
      * An item in one of the fill indexes.  m_seq is the item position in board order; query
      * results are sorted back into it because the boolean engine depends on contour order.
      */
@@ -294,6 +364,21 @@ private:
     // Hit lets an unchanged-knockout zone skip the refill subtract + prune.  Cleared each Fill().
     std::map<std::pair<const ZONE*, PCB_LAYER_ID>, std::pair<HASH_128, SHAPE_POLY_SET>>
                                                                    m_refillResultCache;
+    /**
+     * A thermal spoke the first pass rejected, kept as finished copper so it can be added once
+     * all fills are final.
+     */
+    struct REJECTED_SPOKE
+    {
+        VECTOR2I       m_end;       // the endpoint the first pass tested
+        SHAPE_POLY_SET m_copper;    // the spoke trimmed and pruned like the fill, one outline
+        const PAD*     m_pad;       // the pad the spoke leaves
+    };
+
+    // Spokes rejected only for want of fill at their endpoint, per (zone, layer).  Cleared each
+    // Fill() (issue 24175).
+    std::map<std::pair<const ZONE*, PCB_LAYER_ID>, std::vector<REJECTED_SPOKE>>
+                                                                   m_rejectedSpokeCache;
     mutable std::mutex                                             m_cacheMutex;
 };
 

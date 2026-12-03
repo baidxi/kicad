@@ -702,6 +702,8 @@ set( COMMON_ABOUT_DLG_SRCS
 set( COMMON_GIT_DLG_SRCS
     dialogs/git/dialog_git_switch.cpp
     dialogs/git/dialog_mdw_design_release.cpp
+    dialogs/git/dialog_mdw_design_release_base.cpp
+    dialogs/git/dialog_mdw_record_exception_base.cpp
     dialogs/git/mdw_design_parts.cpp
     dialogs/git/dialog_mdw_change_orders.cpp
     dialogs/git/dialog_mdw_change_orders_base.cpp
@@ -742,12 +744,15 @@ set( COMMON_GIT_DLG_SRCS
     dialogs/git/dialog_design_workspace.cpp
     dialogs/git/panel_git_workspace.cpp
     dialogs/git/dialog_mdw_part_history.cpp
+    dialogs/git/dialog_mdw_part_history_base.cpp
     dialogs/git/panel_mdw_versions.cpp
+    dialogs/git/panel_mdw_versions_base.cpp
     dialogs/git/panel_git_workspace_base.cpp
     dialogs/git/workspace_tree_model.cpp
     dialogs/git/panel_git_repos.cpp
     dialogs/git/panel_git_repos_base.cpp
     dialogs/git/mdw_connection_prompt.cpp
+    dialogs/git/dialog_mdw_sign_in_base.cpp
 
     )
 
@@ -814,13 +819,16 @@ set( COMMON_DLG_SRCS
     dialogs/panel_common_settings.cpp
     dialogs/panel_common_settings_base.cpp
     dialogs/dialog_library_source_setup.cpp
+    dialogs/dialog_library_source_setup_base.cpp
     dialogs/dialog_mdw_library_checkin.cpp
     dialogs/dialog_mdw_library_checkin_base.cpp
     dialogs/dialog_workspace_config.cpp
+    dialogs/dialog_workspace_config_base.cpp
     widgets/mdw_library_notice.cpp
     widgets/mdw_part_actions.cpp
     widgets/mdw_workspace_strip.cpp
     dialogs/panel_workspace_settings.cpp
+    dialogs/panel_workspace_settings_base.cpp
     dialogs/panel_design_block_lib_table_base.cpp
     dialogs/panel_design_block_lib_table.cpp
     dialogs/panel_embedded_files.cpp
@@ -1392,6 +1400,7 @@ set( PCB_COMMON_SRCS
     ${CMAKE_SOURCE_DIR}/pcbnew/pcb_track.cpp
     ${CMAKE_SOURCE_DIR}/pcbnew/pcb_generator.cpp
     ${CMAKE_SOURCE_DIR}/pcbnew/zone.cpp
+    ${CMAKE_SOURCE_DIR}/pcbnew/zone_filler.cpp
     ${CMAKE_SOURCE_DIR}/pcbnew/zone_utils.cpp
     ${CMAKE_SOURCE_DIR}/pcbnew/collectors.cpp
     ${CMAKE_SOURCE_DIR}/pcbnew/connectivity/connectivity_algo.cpp

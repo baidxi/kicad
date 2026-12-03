@@ -207,6 +207,7 @@ set( EESCHEMA_DLGS
     dialogs/dialog_symbol_lib_merge.cpp
     dialogs/dialog_symbol_merge_conflict.cpp
     dialogs/panel_symbol_fields_workspace.cpp
+    dialogs/panel_symbol_fields_workspace_base.cpp
     dialogs/dialog_symbol_properties.cpp
     dialogs/dialog_symbol_properties_base.cpp
     dialogs/dialog_symbol_remap.cpp

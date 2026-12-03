@@ -94,6 +94,8 @@ public:
         bool    m_DisplayPadNumbers;
         bool    m_DisplayPinNames;
         bool    m_DisplayPadFill;
+        bool        m_PadClearance;
+        bool        m_UseViaColorForNormalTHPadstacks;
     };
 
     double m_FootprintViewerZoom;               ///< The last zoom level used (0 for auto)
@@ -115,6 +117,8 @@ public:
         m_ViewersDisplay.m_DisplayPadNumbers = true;
         m_ViewersDisplay.m_DisplayPinNames = false;
         m_ViewersDisplay.m_DisplayPadFill = true;
+        m_ViewersDisplay.m_PadClearance = true;
+        m_ViewersDisplay.m_UseViaColorForNormalTHPadstacks = false;
     }
 
     virtual ~PCB_VIEWERS_SETTINGS_BASE() {};
@@ -186,8 +190,6 @@ public:
         bool                 m_DisplayPcbTrackFill;
 
         TRACK_CLEARANCE_MODE m_TrackClearance;
-        bool                 m_PadClearance;
-        bool                 m_UseViaColorForNormalTHPadstacks;
 
         int                  m_NetNames;
 

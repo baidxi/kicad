@@ -90,6 +90,7 @@ set( QA_PCBNEW_SRCS
     test_footprint_transform_sync.cpp
     test_ref_suffix_split.cpp
     test_footprint_rescue_layer.cpp
+    test_board_net_settings_listener.cpp
     test_issue24735.cpp
     test_issue24901.cpp
     test_issue24967.cpp
@@ -103,6 +104,7 @@ set( QA_PCBNEW_SRCS
     test_fp_lib_load_save.cpp
     test_io_mgr.cpp
     test_ellipse_roundtrip.cpp
+    test_embedded_model_extractor.cpp
     test_custom_pad_primitive_roundtrip.cpp
     test_custom_property_roundtrip.cpp
     test_active_layer_update.cpp
@@ -151,6 +153,7 @@ set( QA_PCBNEW_SRCS
     test_d356_export.cpp
     test_specctra_export.cpp
     test_step_model_color_transfer.cpp
+    test_step_export_embedded_alternates.cpp
     test_board_netlist_updater_fpid_change.cpp
     test_board_netlist_updater_nested_groups.cpp
     test_netlist_group_instances.cpp
@@ -162,6 +165,7 @@ set( QA_PCBNEW_SRCS
     test_pcb_grid_helper.cpp
     test_save_load.cpp
     test_stacked_pin_netlist.cpp
+    test_teardrop_marker_commit.cpp
     test_teardrop_shorts.cpp
     test_teardrop_uuid.cpp
     test_tracks_cleaner.cpp

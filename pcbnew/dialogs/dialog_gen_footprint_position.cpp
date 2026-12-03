@@ -227,7 +227,11 @@ void DIALOG_GEN_FOOTPRINT_POSITION::onOutputDirectoryBrowseClicked( wxCommandEve
     // Build the absolute path of current output directory to preselect it in the file browser.
     wxString path = ResolveProjectPath( m_outputDirectoryName->GetValue(), &Prj() );
 
+#ifdef __WXMAC__
+    wxDirDialog dirDialog( this, _( "Select Output Folder" ), path );
+#else
     wxDirDialog dirDialog( this, _( "Select Output Directory" ), path );
+#endif
 
     if( dirDialog.ShowModal() == wxID_CANCEL )
         return;
@@ -632,7 +636,11 @@ int BOARD_EDITOR_CONTROL::GenFootprintsReport( const TOOL_EVENT& aEvent )
     wxFileName fn;
 
     wxString    boardFilePath = ( (wxFileName) board->GetFileName() ).GetPath();
+#ifdef __WXMAC__
+    wxDirDialog dirDialog( m_frame, _( "Select Output Folder" ), boardFilePath );
+#else
     wxDirDialog dirDialog( m_frame, _( "Select Output Directory" ), boardFilePath );
+#endif
 
     if( dirDialog.ShowModal() == wxID_CANCEL )
         return 0;

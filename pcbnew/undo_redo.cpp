@@ -47,6 +47,7 @@ using namespace std::placeholders;
 #include <pcb_board_outline.h>
 #include <pcb_drill_map.h>
 #include <undo_group_state.h>
+#include <embedded_files_undo_item.h>
 
 /* Functions to undo and redo edit commands.
  *  commands to undo are stored in CurrentScreen->m_UndoList
@@ -134,6 +135,7 @@ void PCB_BASE_EDIT_FRAME::saveCopyInUndoList( PICKED_ITEMS_LIST* commandToUndo,
         case UNDO_REDO::NEWITEM:
         case UNDO_REDO::DELETED:
         case UNDO_REDO::PAGESETTINGS:
+        case UNDO_REDO::EMBEDDED_FILES:
             break;
 
         default:
@@ -454,7 +456,8 @@ void PCB_BASE_EDIT_FRAME::PutDataInPreviousState( PICKED_ITEMS_LIST* aList, bool
         if( status != UNDO_REDO::DELETED
                 && status != UNDO_REDO::DRILLORIGIN     // origin markers never on board
                 && status != UNDO_REDO::GRIDORIGIN      // origin markers never on board
-                && status != UNDO_REDO::PAGESETTINGS )  // nor are page settings proxy items
+                && status != UNDO_REDO::PAGESETTINGS     // nor are page settings proxy items
+                && status != UNDO_REDO::EMBEDDED_FILES )
         {
             if( !GetBoard()->ResolveItem( eda_item->m_Uuid, true ) )
             {
@@ -646,6 +649,10 @@ void PCB_BASE_EDIT_FRAME::PutDataInPreviousState( PICKED_ITEMS_LIST* aList, bool
 
             break;
 
+        case UNDO_REDO::EMBEDDED_FILES:
+            static_cast<EMBEDDED_FILES_UNDO_ITEM*>( eda_item )->Toggle( GetBoard() );
+            break;
+
         default:
             wxFAIL_MSG( wxString::Format( wxT( "PutDataInPreviousState() error (unknown code %X)" ),
                                           aList->GetPickedItemStatus( ii ) ) );
@@ -667,8 +674,9 @@ void PCB_BASE_EDIT_FRAME::PutDataInPreviousState( PICKED_ITEMS_LIST* aList, bool
 
     if( IsType( FRAME_PCB_EDITOR ) )
     {
-        if( !dirty_rule_areas.empty() && (   GetPcbNewSettings()->m_Display.m_TrackClearance == SHOW_WITH_VIA_ALWAYS
-                                          || GetPcbNewSettings()->m_Display.m_PadClearance ) )
+        if( !dirty_rule_areas.empty()
+            && ( GetPcbNewSettings()->m_Display.m_TrackClearance == SHOW_WITH_VIA_ALWAYS
+                 || GetPcbNewSettings()->m_ViewersDisplay.m_PadClearance ) )
         {
             view->UpdateCollidingItems( dirty_rule_areas, { PCB_TRACE_T, PCB_ARC_T, PCB_VIA_T, PCB_PAD_T } );
         }

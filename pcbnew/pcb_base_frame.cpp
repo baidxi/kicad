@@ -936,6 +936,9 @@ void PCB_BASE_FRAME::CommonSettingsChanged( int aFlags )
     settings->LoadColors( GetColorSettings( true ) );
     settings->LoadDisplayOptions( GetDisplayOptions() );
     settings->m_ForceShowFieldsWhenFPSelected = GetPcbNewSettings()->m_Display.m_ForceShowFieldsWhenFPSelected;
+    settings->m_PadClearance = GetViewerSettingsBase()->m_ViewersDisplay.m_PadClearance;
+    settings->m_UseViaColorForNormalTHPadstacks =
+            GetViewerSettingsBase()->m_ViewersDisplay.m_UseViaColorForNormalTHPadstacks;
 
     if( aFlags & TEXTVARS_CHANGED )
         GetBoard()->SynchronizeProperties();
@@ -1030,6 +1033,9 @@ void PCB_BASE_FRAME::ActivateGalCanvas()
     settings->LoadDisplayOptions( displ_opts );
     settings->LoadColors( GetColorSettings() );
     settings->m_ForceShowFieldsWhenFPSelected = GetPcbNewSettings()->m_Display.m_ForceShowFieldsWhenFPSelected;
+    settings->m_PadClearance = GetViewerSettingsBase()->m_ViewersDisplay.m_PadClearance;
+    settings->m_UseViaColorForNormalTHPadstacks =
+            GetViewerSettingsBase()->m_ViewersDisplay.m_UseViaColorForNormalTHPadstacks;
 
     view->RecacheAllItems();
     canvas->SetEventDispatcher( m_toolDispatcher );

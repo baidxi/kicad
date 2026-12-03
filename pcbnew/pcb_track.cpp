@@ -2359,7 +2359,7 @@ bool PCB_VIA::FlashLayer( const LSET& aLayers ) const
 }
 
 
-bool PCB_VIA::FlashLayer( int aLayer ) const
+bool PCB_VIA::FlashLayer( int aLayer, bool aOnlyCheckIfPermitted ) const
 {
     // Return the "normal" shape if the caller doesn't specify a particular layer
     if( aLayer == UNDEFINED_LAYER )
@@ -2397,7 +2397,7 @@ bool PCB_VIA::FlashLayer( int aLayer ) const
         return layer == Padstack().Drill().start || layer == Padstack().Drill().end;
     }
 
-    if( GetZoneLayerOverride( layer ) == ZLO_FORCE_FLASHED )
+    if( GetZoneLayerOverride( layer ) == ZLO_FORCE_FLASHED || aOnlyCheckIfPermitted )
     {
         return true;
     }
@@ -3325,9 +3325,6 @@ void PCB_TRACK::TransformShapeToPolygon( SHAPE_POLY_SET& aBuffer, PCB_LAYER_ID a
         const PCB_ARC* arc = static_cast<const PCB_ARC*>( this );
         int            width = m_width + ( 2 * aClearance );
 
-        if( IsSolderMaskLayer( aLayer ) )
-            width += 2 * GetSolderMaskExpansion();
-
         TransformArcToPolygon( aBuffer, arc->GetStart(), arc->GetMid(), arc->GetEnd(), width, aError, aErrorLoc );
         break;
     }
@@ -3335,9 +3332,6 @@ void PCB_TRACK::TransformShapeToPolygon( SHAPE_POLY_SET& aBuffer, PCB_LAYER_ID a
     default:
     {
         int width = m_width + ( 2 * aClearance );
-
-        if( IsSolderMaskLayer( aLayer ) )
-            width += 2 * GetSolderMaskExpansion();
 
         TransformOvalToPolygon( aBuffer, m_Start, m_End, width, aError, aErrorLoc );
 
