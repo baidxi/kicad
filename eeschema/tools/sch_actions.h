@@ -171,6 +171,7 @@ public:
     static TOOL_ACTION annotate;
     static TOOL_ACTION incrementAnnotations;
     static TOOL_ACTION editSymbolFields;
+    static TOOL_ACTION mdwAssignPart;
     static TOOL_ACTION editSymbolLibraryLinks;
     static TOOL_ACTION showLibFieldsTable;
     static TOOL_ACTION showRelatedLibFieldsTable;
@@ -245,6 +246,7 @@ public:
     static TOOL_ACTION saveLibraryAsUnpacked;
     static TOOL_ACTION compareLibraryWithFile;
     static TOOL_ACTION mergeSymbolLibraries;
+    static TOOL_ACTION upgradeTeamLibraryFormat;
     static TOOL_ACTION saveSymbolAs;
     static TOOL_ACTION saveSymbolCopyAs;
     static TOOL_ACTION newSymbol;

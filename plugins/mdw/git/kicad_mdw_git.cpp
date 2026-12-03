@@ -1,7 +1,7 @@
 /*
  * This program source code file is part of KiCad, a free EDA CAD application.
  *
- * Copyright The KiCad Developers, see AUTHORS.txt for contributors.
+ * Copyright (C) 2026 KiCad Developers, see AUTHORS.txt for contributors.
  *
  * This program is free software: you can redistribute it and/or modify it
  * under the terms of the GNU General Public License as published by the
@@ -17,16 +17,22 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-#include <api/api_task_gui_reporter.h>
-#include <widgets/wx_event_utils.h>
+// The git workspace backend. It never links kicommon, so it can never reach the platform vault
+
+#include "git_backend.h"
+
+#include <mdw_runtime/mdw_event_publisher.h>
 
 
-bool API_TASK_GUI_PROGRESS_REPORTER::updateUI()
+int main( int argc, char** argv )
 {
-    const bool result = WX_PROGRESS_REPORTER::updateUI();
+    MDW_GIT_LIBGIT2     libgit2;
+    MDW_BACKEND_LAUNCH  launch = MDW_ParseLaunch( argc, argv );
+    MDW_BACKEND_SERVER  server;
+    MDW_EVENT_PUBLISHER publisher( launch.channel_token );
+    MDW_GIT_BACKEND     backend( server, &publisher );
 
-    // Serve pending API requests while the progress dialog updates
-    DrainPendingEvents( wxEVT_CATEGORY_THREAD );
+    backend.Register();
 
-    return result;
+    return server.Run( launch, MDW_GIT_BACKEND::Descriptor(), &publisher );
 }

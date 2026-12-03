@@ -88,6 +88,9 @@ public:
     /// Merge multiple symbol libraries into a single library.
     int MergeSymbolLibraries( const TOOL_EVENT& aEvent );
 
+    /// Save the selected team library in the current file format and check that in.
+    int UpgradeTeamLibraryFormat( const TOOL_EVENT& aEvent );
+
 private:
     /// Set up handlers for various events.
     void setTransitions() override;
