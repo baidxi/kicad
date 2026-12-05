@@ -180,8 +180,11 @@ void PCB_VIA_STITCH::SetTemplateItem( const wxString& aName, std::unique_ptr<BOA
     // The item may come from an off-board working copy whose netinfo points at an
     // orphaned or stale NETINFO_ITEM; rebind it to this board's net before it can be
     // serialized (a corrupted netname length there crashes SaveToHistory with bad_alloc).
-    if( m_netCode > 0 )
-        m_viaTemplate->SetNetCode( m_netCode, /*aNoAssert*/ true );
+    if( const BOARD* board = GetBoard() )
+    {
+        if( NETINFO_ITEM* net = resolveNet( board, m_net ) )
+            m_viaTemplate->SetNetCode( net->GetNetCode(), /*aNoAssert*/ true );
+    }
 
     m_viaTemplate->SetIsFree( true );
 }
