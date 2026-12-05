@@ -637,7 +637,7 @@ void DRC_TEST_PROVIDER_COPPER_CLEARANCE::testTrackClearances()
     std::atomic<size_t> done( 0 );
     size_t              count = m_board->Tracks().size();
 
-    REPORT_AUX( wxString::Format( wxT( "Testing %d tracks & vias..." ), count ) );
+    REPORT_AUX( wxString::Format( wxT( "Testing %zu tracks & vias..." ), count ) );
 
     LSET boardCopperLayers = LSET::AllCuMask( m_board->GetCopperLayerCount() );
 
@@ -696,21 +696,53 @@ void DRC_TEST_PROVIDER_COPPER_CLEARANCE::testTrackClearances()
                             // Filter:
                             [&]( BOARD_ITEM* other ) -> bool
                             {
-                                if( other->IsConnected()
-                                        && static_cast<BOARD_CONNECTED_ITEM*>( other )->GetNetCode()
-                                                   == track->GetNetCode() )
+                                if( other->IsConnected() )
                                 {
-                                    return false;
+                                    BOARD_CONNECTED_ITEM* other_bci = static_cast<BOARD_CONNECTED_ITEM*>( other );
+
+                                    if( other_bci->GetNetCode() == track->GetNetCode() )
+                                        return false;
                                 }
 
-                                // Dedup on UUID, not heap address, so that exclusion checking
-                                // against previously-generated violations will work
+                                // For a track:track test, initiate only from the item with the lower UUID.
+                                // Furthermore, if it's a multi-layer via:via test, and the via layers are
+                                // consistent, initiate only from the lowest shared layer.
+                                //
+                                // These rules de-duplicate tests without requiring shared mutable state between
+                                // DRC worker threads.
+                                //
+                                // Note that we have to use the UUID (rather than a quicker raw pointer test) so
+                                // that compares with previously-generated exclusions will work.
+
                                 KICAD_T otherType = other->Type();
 
-                                if( ( otherType == PCB_TRACE_T || otherType == PCB_ARC_T || otherType == PCB_VIA_T )
-                                        && track->m_Uuid > other->m_Uuid )
+                                if( otherType == PCB_TRACE_T || otherType == PCB_ARC_T || otherType == PCB_VIA_T )
                                 {
-                                    return false;
+                                    if( track->m_Uuid > other->m_Uuid )
+                                        return false;
+
+                                    if( track->Type() == PCB_VIA_T && otherType == PCB_VIA_T )
+                                    {
+                                        PCB_VIA* via = static_cast<PCB_VIA*>( track );
+                                        PCB_VIA* otherVia = static_cast<PCB_VIA*>( other );
+                                        LSET     sharedLayers = via->GetLayerSet() & otherVia->GetLayerSet();
+
+                                        if( via->Padstack().Mode() == PADSTACK::MODE::NORMAL
+                                            && otherVia->Padstack().Mode() == PADSTACK::MODE::NORMAL )
+                                        {
+                                            if( layer != *sharedLayers.begin() )
+                                                return false;
+                                        }
+                                        else if( IsInnerCopperLayer( layer )
+                                                    && via->Padstack().Mode() != PADSTACK::MODE::CUSTOM
+                                                    && otherVia->Padstack().Mode() != PADSTACK::MODE::CUSTOM )
+                                        {
+                                            LSET sharedInnerLayers = sharedLayers & LSET::InternalCuMask();
+
+                                            if( layer != *sharedLayers.begin() )
+                                                return false;
+                                        }
+                                    }
                                 }
 
                                 return true;
@@ -1099,7 +1131,7 @@ void DRC_TEST_PROVIDER_COPPER_CLEARANCE::testGraphicClearances()
     for( FOOTPRINT* footprint : m_board->Footprints() )
         count += footprint->GraphicalItems().size() + footprint->GetFields().size();
 
-    REPORT_AUX( wxString::Format( wxT( "Testing %d graphics..." ), count ) );
+    REPORT_AUX( wxString::Format( wxT( "Testing %zu graphics..." ), count ) );
 
     auto isKnockoutText =
             []( BOARD_ITEM* item )

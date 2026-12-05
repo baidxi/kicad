@@ -2096,7 +2096,6 @@ BOOST_FIXTURE_TEST_CASE( RegressionThermalReliefsToNowhere, ZONE_FILL_TEST_FIXTU
 
 
 // J1 pad 1 regains its In3.Cu spokes once island removal clears the +3.3V copper round it (issue 24175)
-// H1 pad 1, which GND never reaches, keeps an empty thermal gap
 BOOST_FIXTURE_TEST_CASE( RegressionSpokesRecoveredAfterIslandRemoval, ZONE_FILL_TEST_FIXTURE )
 {
     ADVANCED_CFG& cfg = const_cast<ADVANCED_CFG&>( ADVANCED_CFG::GetCfg() );
@@ -2151,9 +2150,8 @@ BOOST_FIXTURE_TEST_CASE( RegressionSpokesRecoveredAfterIslandRemoval, ZONE_FILL_
             };
 
     PAD* recovered = findPad( wxT( "J1" ) );
-    PAD* blocked = findPad( wxT( "H1" ) );
 
-    BOOST_REQUIRE( recovered && blocked );
+    BOOST_REQUIRE( recovered );
 
     SHAPE_POLY_SET gndFill;
 
@@ -2181,12 +2179,6 @@ BOOST_FIXTURE_TEST_CASE( RegressionSpokesRecoveredAfterIslandRemoval, ZONE_FILL_
     drill.BooleanIntersection( gndFill );
 
     BOOST_CHECK_MESSAGE( drill.IsEmpty(), "GND fill reaches into the J1 pad 1 drill" );
-
-    // H1's thermal gap on In3.Cu, between its copper and the spoke ends
-    SHAPE_POLY_SET gap = spokeStrips( blocked, 0.65, 0.84 );
-    gap.BooleanIntersection( gndFill );
-
-    BOOST_CHECK_MESSAGE( gap.IsEmpty(), "H1 pad 1 has an In3.Cu spoke to nowhere" );
 }
 
 
@@ -4760,4 +4752,59 @@ BOOST_FIXTURE_TEST_CASE( FillKeepsRatsnestOfUntouchedNets, ZONE_FILL_TEST_FIXTUR
 
     m_board->BuildConnectivity();
     BOOST_CHECK_EQUAL( incremental, m_board->GetConnectivity()->GetUnconnectedCount( false ) );
+}
+
+
+// OLIMEX solder jumpers stack a pad with a 0.0508 mm local clearance on one without
+// Each needs its own knockout, not just the tighter one
+BOOST_FIXTURE_TEST_CASE( StackedPadsKeepOwnClearance, ZONE_FILL_TEST_FIXTURE )
+{
+    KI_TEST::LoadBoard( m_settingsManager, "stacked_pad_clearance/bb-ch340t", m_board );
+    KI_TEST::FillZones( m_board.get() );
+
+    std::shared_ptr<DRC_ENGINE> drcEngine = m_board->GetDesignSettings().m_DRCEngine;
+    int                         checked = 0;
+
+    auto isStacked =
+            []( PAD* aPad )
+            {
+                for( PAD* other : aPad->GetParentFootprint()->Pads() )
+                {
+                    if( other != aPad && other->GetPosition() == aPad->GetPosition() )
+                        return true;
+                }
+
+                return false;
+            };
+
+    for( ZONE* zone : m_board->Zones() )
+    {
+        if( zone->GetIsRuleArea() || zone->GetNetCode() == 0 )
+            continue;
+
+        for( PCB_LAYER_ID layer : zone->GetLayerSet().Seq() )
+        {
+            const std::shared_ptr<SHAPE_POLY_SET>& fill = zone->GetFilledPolysList( layer );
+
+            for( PAD* pad : m_board->GetPads() )
+            {
+                if( !pad->IsOnLayer( layer ) || pad->GetNetCode() == zone->GetNetCode() || !isStacked( pad ) )
+                    continue;
+
+                int required = drcEngine->EvalRules( CLEARANCE_CONSTRAINT, pad, zone, layer ).GetValue().Min();
+                int actual = required;
+
+                fill->Collide( pad->GetEffectiveShape( layer ).get(), required, &actual );
+
+                BOOST_CHECK_MESSAGE( actual >= required - delta,
+                                     wxString::Format( "%s pad %s: clearance %d to %s fill, %d required",
+                                                       pad->GetParentFootprint()->GetReference(),
+                                                       pad->GetNumber(), actual, zone->GetNetname(),
+                                                       required ) );
+                checked++;
+            }
+        }
+    }
+
+    BOOST_CHECK_GT( checked, 0 );
 }

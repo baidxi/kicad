@@ -745,17 +745,15 @@ static std::unique_ptr<BLOCK_BASE> ParseBlock_0x0C( FILE_STREAM& aStream, FMT_VE
     data.m_Unknown1 = aStream.ReadU32();
     data.m_Unknown2 = aStream.ReadU32();
 
-    // Older packed format
-    ReadCond( aStream, aVer, data.m_Shape );
-    ReadCond( aStream, aVer, data.m_DrillChar );
-    ReadCond( aStream, aVer, data.m_UnknownPadding );
 
-    // V17.2+
-    ReadCond( aStream, aVer, data.m_Shape16x );
-    ReadCond( aStream, aVer, data.m_DrillChars );
-    ReadCond( aStream, aVer, data.m_Unknown_16x );
+    data.m_Shape = aStream.ReadU8();
+    data.m_DrillChar = aStream.ReadU8();
+    data.m_UnknownPadding = aStream.ReadU16();
 
-    data.m_Unknown4 = aStream.ReadU32();
+    data.m_DrillChars = aStream.ReadU32();
+
+    ReadCond( aStream, aVer, data.m_Unknown3 );
+    ReadCond( aStream, aVer, data.m_Unknown4 );
     ReadCond( aStream, aVer, data.m_Unknown5 );
 
     for( size_t i = 0; i < data.m_Coords.size(); ++i )
@@ -1117,7 +1115,7 @@ static std::unique_ptr<BLOCK_BASE> ParseBlock_0x1C_PADSTACK( FILE_STREAM& aStrea
         hdr.m_TolerancePos = aStream.ReadU32();
         hdr.m_ToleranceNeg = aStream.ReadU32();
 
-        hdr.m_Unknown_2 = aStream.ReadU32();
+        hdr.m_DrillChars = aStream.ReadU32();
         hdr.m_SlotX = aStream.ReadU32();
         hdr.m_SlotY = aStream.ReadU32();
         hdr.m_Unknown_3 = aStream.ReadU32();
@@ -1346,7 +1344,7 @@ static std::unique_ptr<BLOCK_BASE> ParseBlock_0x1F( FILE_STREAM& aStream, FMT_VE
 
 static std::unique_ptr<BLOCK_BASE> ParseBlock_0x20( FILE_STREAM& aStream, FMT_VER aVer )
 {
-    auto block = std::make_unique<BLOCK<BLK_0x20_UNKNOWN>>( aStream.Position() );
+    auto block = std::make_unique<BLOCK<BLK_0x20_HATCH>>( aStream.Position() );
 
     auto& data = block->GetData();
 
@@ -1357,7 +1355,14 @@ static std::unique_ptr<BLOCK_BASE> ParseBlock_0x20( FILE_STREAM& aStream, FMT_VE
     data.m_Next = aStream.ReadU32();
     block->SetNext( data.m_Next );
 
-    ReadArrayU32( aStream, data.m_UnknownArray1 );
+    data.m_FirstSegmentPtr = aStream.ReadU32();
+    data.m_LineWidth = aStream.ReadU32();
+    data.m_Spacing = aStream.ReadU32();
+    data.m_Unknown1 = aStream.ReadU32();
+    data.m_Unknown2 = aStream.ReadU32();
+    data.m_Unknown3 = aStream.ReadU32();
+    data.m_Angle = aStream.ReadU32();
+
     ReadCond( aStream, aVer, data.m_UnknownArray2 );
 
     return block;
@@ -1574,24 +1579,24 @@ static std::unique_ptr<BLOCK_BASE> ParseBlock_0x28_SHAPE( FILE_STREAM& aStream, 
     block->SetKey( data.m_Key );
     data.m_Next = aStream.ReadU32();
     block->SetNext( data.m_Next );
-    data.m_Ptr1 = aStream.ReadU32();
+    data.m_ParentPtr = aStream.ReadU32();
     data.m_Unknown1 = aStream.ReadU32();
 
-    ReadCond( aStream, aVer, data.m_Unknown2 );
+    ReadCond( aStream, aVer, data.m_Flags );
     ReadCond( aStream, aVer, data.m_Unknown3 );
 
     data.m_Ptr2 = aStream.ReadU32();
     data.m_Ptr3 = aStream.ReadU32();
     data.m_FirstKeepoutPtr = aStream.ReadU32();
     data.m_FirstSegmentPtr = aStream.ReadU32();
-    data.m_Unknown4 = aStream.ReadU32();
-    data.m_Unknown5 = aStream.ReadU32();
+    data.m_HatchPtr = aStream.ReadU32();
 
-    ReadCond( aStream, aVer, data.m_TablePtr );
+    ReadCond( aStream, aVer, data.m_Flags16x );
 
-    data.m_Ptr6 = aStream.ReadU32();
+    data.m_FieldPtr = aStream.ReadU32();
+    data.m_TablePtr = aStream.ReadU32();
 
-    ReadCond( aStream, aVer, data.m_TablePtr_16x );
+    ReadCond( aStream, aVer, data.m_UnusedZero );
 
     for( size_t i = 0; i < data.m_Coords.size(); ++i )
     {

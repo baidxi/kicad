@@ -2975,8 +2975,30 @@ int PCBNEW_JOBS_HANDLER::JobExportDrc( JOB* aJob )
         return CLI::EXIT_CODES::ERR_ARGS;
     }
 
-    // The board is cached across jobs, so put its variant back
-    wxON_BLOCK_EXIT_OBJ1( *brd, BOARD::SetCurrentVariant, brd->GetCurrentVariant() );
+    // The board is cached across jobs, so put its variant back along with rules compiled for it
+    const wxString savedVariant = brd->GetCurrentVariant();
+    bool           jobCompiledRules = false;
+
+    wxON_BLOCK_EXIT0(
+            [&]()
+            {
+                bool recompile = jobCompiledRules && brd->GetCurrentVariant() != savedVariant;
+
+                brd->SetCurrentVariant( savedVariant );
+
+                if( !recompile )
+                    return;
+
+                try
+                {
+                    brd->GetDesignSettings().m_DRCEngine->InitEngine( brd->GetDesignRulesPath() );
+                }
+                catch( const IO_ERROR& )
+                {
+                    // Rule errors are reported by the job or by the next DRC run
+                }
+            } );
+
     brd->SetCurrentVariant( drcJob->m_variant );
 
     // Running DRC requires libraries be loaded, so make sure they have been
@@ -3018,22 +3040,24 @@ int PCBNEW_JOBS_HANDLER::JobExportDrc( JOB* aJob )
     std::shared_ptr<DRC_ENGINE> drcEngine = brd->GetDesignSettings().m_DRCEngine;
     std::unique_ptr<NETLIST>    netlist = std::make_unique<NETLIST>();
 
-    if( !drcEngine->RulesValid() )
+    // Implicit rules come from board contents, so recompile to see edits made since the last compile
+    jobCompiledRules = true;
+
+    try
     {
-        try
-        {
-            drcEngine->InitEngine( brd->GetDesignRulesPath() );
-        }
-        catch( const PARSE_ERROR& error )
-        {
-            m_reporter->Report( _( "DRC incomplete: could not compile custom design rules." )
-                                       + wxS( "\n" ) + error.What() + wxS( "\n" ),
-                               RPT_SEVERITY_ERROR );
-            return CLI::EXIT_CODES::ERR_INVALID_INPUT_FILE;
-        }
+        drcEngine->InitEngine( brd->GetDesignRulesPath() );
+    }
+    catch( const IO_ERROR& error )
+    {
+        m_reporter->Report( _( "DRC incomplete: could not compile custom design rules." )
+                                   + wxS( "\n" ) + error.What() + wxS( "\n" ),
+                           RPT_SEVERITY_ERROR );
+        return CLI::EXIT_CODES::ERR_INVALID_INPUT_FILE;
     }
 
-    drcEngine->SetDrawingSheet( getDrawingSheetProxyView( brd ) );
+    std::unique_ptr<DS_PROXY_VIEW_ITEM> drawingSheet( getDrawingSheetProxyView( brd ) );
+    drcEngine->SetDrawingSheet( drawingSheet.get() );
+    wxON_BLOCK_EXIT_OBJ1( *drcEngine, DRC_ENGINE::SetDrawingSheet, nullptr );
 
     // BOARD_COMMIT uses TOOL_MANAGER to grab the board internally so we must give it one
     TOOL_MANAGER* toolManager = getToolManager( brd );
@@ -3116,6 +3140,8 @@ int PCBNEW_JOBS_HANDLER::JobExportDrc( JOB* aJob )
         drcEngine->SetSchematicNetlist( netlist.get() );
     }
 
+    wxON_BLOCK_EXIT_OBJ1( *drcEngine, DRC_ENGINE::SetSchematicNetlist, nullptr );
+
     if( drcJob->m_refillZones )
     {
         if( !toolManager->FindTool( ZONE_FILLER_TOOL_NAME ) )
@@ -3125,6 +3151,8 @@ int PCBNEW_JOBS_HANDLER::JobExportDrc( JOB* aJob )
     }
 
     drcEngine->SetProgressReporter( m_progressReporter );
+    wxON_BLOCK_EXIT_OBJ1( *drcEngine, DRC_ENGINE::SetProgressReporter, nullptr );
+
     drcEngine->SetViolationHandler(
             [&]( const std::shared_ptr<DRC_ITEM>& aItem, const VECTOR2I& aPos, int aLayer,
                  const std::function<void( PCB_MARKER* )>& aPathGenerator )
@@ -3133,11 +3161,11 @@ int PCBNEW_JOBS_HANDLER::JobExportDrc( JOB* aJob )
                 aPathGenerator( marker );
                 commit.Add( marker );
             } );
+    wxON_BLOCK_EXIT_OBJ0( *drcEngine, DRC_ENGINE::ClearViolationHandler );
 
     brd->RecordDRCExclusions();
     brd->DeleteMARKERs( true, true );
     drcEngine->RunTests( units, drcJob->m_reportAllTrackErrors, checkParity );
-    drcEngine->ClearViolationHandler();
 
     commit.Push( _( "DRC" ), SKIP_UNDO | SKIP_SET_DIRTY );
 

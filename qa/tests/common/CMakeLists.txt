@@ -64,6 +64,7 @@ set( QA_COMMON_SRCS
     test_wx_grid.cpp
     test_embedded_file_compress.cpp
     test_env_paths.cpp
+    test_save_dialog_extension.cpp
     test_expand_text_vars.cpp
     test_text_var_dependency.cpp
     test_drawing_sheet_reactive.cpp
@@ -126,6 +127,7 @@ set( QA_COMMON_SRCS
     test_template_fieldnames.cpp
     test_text_attributes.cpp
     test_tool_dispatcher.cpp
+    test_tool_dispatch_blocker.cpp
     test_tool_prime.cpp
     git/test_libgit_backend.cpp
     git/test_git_clone_handler.cpp

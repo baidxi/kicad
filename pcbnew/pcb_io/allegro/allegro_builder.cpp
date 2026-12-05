@@ -20,6 +20,8 @@
 
 #include "allegro_builder.h"
 #include "allegro_db_utils.h"
+#include "convert/allegro_db.h"
+#include "layer_ids.h"
 
 #include <algorithm>
 #include <array>
@@ -407,6 +409,24 @@ static bool layerIsZone( const LAYER_INFO& aLayerInfo )
          aLayerInfo.m_Class == LAYER_INFO::CLASS::PACKAGE_KEEPOUT ||
          aLayerInfo.m_Class == LAYER_INFO::CLASS::ROUTE_KEEPOUT ||
          aLayerInfo.m_Class == LAYER_INFO::CLASS::VIA_KEEPOUT )
+        return true;
+
+    // Some manufacturing subclasses work better as rule areas (zones) rather than
+    // shapes.
+    if( aLayerInfo.m_Class == LAYER_INFO::CLASS::MANUFACTURING
+        && ( aLayerInfo.m_Subclass == LAYER_INFO::SUBCLASS::MFR_NO_GLOSS_ALL
+             || aLayerInfo.m_Subclass == LAYER_INFO::SUBCLASS::MFR_NO_GLOSS_TOP
+             || aLayerInfo.m_Subclass == LAYER_INFO::SUBCLASS::MFR_NO_GLOSS_BOTTOM
+             || aLayerInfo.m_Subclass == LAYER_INFO::SUBCLASS::MFR_NO_GLOSS_INTERNAL
+             || aLayerInfo.m_Subclass == LAYER_INFO::SUBCLASS::MFR_NO_PROBE_BOTTOM
+             || aLayerInfo.m_Subclass == LAYER_INFO::SUBCLASS::MFR_NO_PROBE_TOP
+             || aLayerInfo.m_Subclass == LAYER_INFO::SUBCLASS::MFR_PROBE_BOTTOM
+             || aLayerInfo.m_Subclass == LAYER_INFO::SUBCLASS::MFR_PROBE_TOP ) )
+        return true;
+
+    if( aLayerInfo.m_Class == LAYER_INFO::CLASS::PACKAGE_GEOMETRY
+        && ( aLayerInfo.m_Subclass == LAYER_INFO::SUBCLASS::PGEOM_DFA_BOUND_BOTTOM
+             || aLayerInfo.m_Subclass == LAYER_INFO::SUBCLASS::PGEOM_DFA_BOUND_TOP ) )
         return true;
 
     return false;
@@ -1393,6 +1413,17 @@ VECTOR2I BOARD_BUILDER::scaleSize( const VECTOR2I& aSize ) const
 }
 
 
+int BOARD_BUILDER::shapeWidth( uint32_t aAllegroWidth, PCB_LAYER_ID aLayer ) const
+{
+    const int width = scale( static_cast<int>( aAllegroWidth ) );
+
+    if( width <= 0 )
+        return m_board.GetDesignSettings().GetLineThickness( aLayer );
+
+    return width;
+}
+
+
 static EDA_ANGLE fromMillidegrees( uint32_t aMilliDegrees )
 {
     return EDA_ANGLE{ static_cast<double>( aMilliDegrees ) / 1000.0, DEGREES_T };
@@ -2117,7 +2148,6 @@ std::unique_ptr<PCB_SHAPE> BOARD_BUILDER::buildLineSegment( const BLK_0x15_16_17
 {
     VECTOR2I  start = scale( { aSegment.m_StartX, aSegment.m_StartY } );
     VECTOR2I  end = scale( { aSegment.m_EndX, aSegment.m_EndY } );
-    const int width = scale( aSegment.m_Width );
 
     if( !m_layerMapper->IsLayerMapped( aLayer ) )
     {
@@ -2129,15 +2159,7 @@ std::unique_ptr<PCB_SHAPE> BOARD_BUILDER::buildLineSegment( const BLK_0x15_16_17
     shape->SetLayer( aLayer );
     shape->SetStart( start );
     shape->SetEnd( end );
-
-    {
-        int adjustedWidth = width;
-
-        if( adjustedWidth <= 0 )
-            adjustedWidth = m_board.GetDesignSettings().GetLineThickness( aLayer );
-
-        shape->SetWidth( adjustedWidth );
-    }
+    shape->SetWidth( shapeWidth( aSegment.m_Width, aLayer ) );
 
     return shape;
 }
@@ -2168,14 +2190,7 @@ std::unique_ptr<PCB_SHAPE> BOARD_BUILDER::buildArc( const BLK_0x01_ARC& aArc, co
 
     bool clockwise = ( aArc.m_SubType & 0x40 ) != 0;
 
-    {
-        int arcWidth = scale( aArc.m_Width );
-
-        if( arcWidth <= 0 )
-            arcWidth = m_board.GetDesignSettings().GetLineThickness( aLayer );
-
-        shape->SetWidth( arcWidth );
-    }
+    shape->SetWidth( shapeWidth( aArc.m_Width, aLayer ) );
 
     if( start == end )
     {
@@ -2320,7 +2335,7 @@ std::vector<std::unique_ptr<BOARD_ITEM>> BOARD_BUILDER::buildDrillMarker( const 
     using MS = BLK_0x0C_PIN_DEF::MARKER_SHAPE;
     std::vector<std::unique_ptr<PCB_SHAPE>> shapes;
 
-    const uint32_t markerShape = aPinDef.GetShape();
+    const uint8_t markerShape = aPinDef.m_Shape;
 
     PCB_LAYER_ID   layer = getLayer( aPinDef.m_Layer );
     const VECTOR2I center = scale( VECTOR2I{ aPinDef.m_Coords[0], aPinDef.m_Coords[1] } );
@@ -2488,10 +2503,10 @@ std::vector<std::unique_ptr<BOARD_ITEM>> BOARD_BUILDER::buildGraphicItems( const
     }
     case 0x28:
     {
-        const auto&                shapeData = BlockDataAs<BLK_0x28_SHAPE>( aBlock );
-        std::unique_ptr<PCB_SHAPE> shape = buildPolygon( shapeData, aParent );
+        const auto&                             shapeData = BlockDataAs<BLK_0x28_SHAPE>( aBlock );
+        std::vector<std::unique_ptr<PCB_SHAPE>> shapes = buildShape( shapeData, aParent );
 
-        if( shape )
+        for( std::unique_ptr<PCB_SHAPE>& shape : shapes )
             newItems.push_back( std::move( shape ) );
 
         break;
@@ -2720,49 +2735,18 @@ std::unique_ptr<PCB_SHAPE> BOARD_BUILDER::buildRect( const BLK_0x0E_RECT& aRect,
 }
 
 
-std::unique_ptr<PCB_SHAPE> BOARD_BUILDER::buildPolygon( const BLK_0x28_SHAPE& aPolygon, BOARD_ITEM_CONTAINER& aParent )
-{
-    std::unique_ptr<PCB_SHAPE> shape = std::make_unique<PCB_SHAPE>( &aParent );
-
-    PCB_LAYER_ID layer = getLayer( aPolygon.m_Layer );
-    shape->SetLayer( layer );
-
-    shape->SetShape( SHAPE_T::POLY );
-
-    SHAPE_LINE_CHAIN chain = buildOutline( aPolygon );
-
-    if( chain.PointCount() < 3 )
-    {
-        wxLogTrace( traceAllegroBuilder, "Polygon (0x28) with key %#010x has fewer than 3 points, skipping",
-                    aPolygon.m_Key );
-        return nullptr;
-    }
-
-    chain.SetClosed( true );
-    shape->SetPolyShape( chain );
-
-    const int lineWidth = 0;
-    shape->SetWidth( lineWidth );
-
-    return shape;
-}
-
-
-std::vector<std::unique_ptr<PCB_SHAPE>> BOARD_BUILDER::buildPolygonShapes( const BLK_0x28_SHAPE& aShapeData,
+std::vector<std::unique_ptr<PCB_SHAPE>> BOARD_BUILDER::buildShapeSegments( const BLK_0x28_SHAPE& aShapeData,
+                                                                           PCB_LAYER_ID          aLayer,
                                                                            BOARD_ITEM_CONTAINER& aParent )
 {
     std::vector<std::unique_ptr<PCB_SHAPE>> shapes;
 
-    PCB_LAYER_ID layer = getLayer( aShapeData.m_Layer );
-
-    // Walk the segments in this shape and create PCB_SHAPE objects on Edge_Cuts
     const LL_WALKER segWalker{ aShapeData.m_FirstSegmentPtr, aShapeData.m_Key, m_brdDb };
 
     for( const BLOCK_BASE* segBlock : segWalker )
     {
-        std::unique_ptr<PCB_SHAPE> shape = std::make_unique<PCB_SHAPE>( &m_board );
-        shape->SetLayer( layer );
-        shape->SetWidth( m_board.GetDesignSettings().GetLineThickness( layer ) );
+        std::unique_ptr<PCB_SHAPE> shape = std::make_unique<PCB_SHAPE>( &aParent );
+        shape->SetLayer( aLayer );
 
         switch( segBlock->GetBlockType() )
         {
@@ -2770,11 +2754,14 @@ std::vector<std::unique_ptr<PCB_SHAPE>> BOARD_BUILDER::buildPolygonShapes( const
         {
             const auto& arc = BlockDataAs<BLK_0x01_ARC>( *segBlock );
 
+            shape->SetWidth( shapeWidth( arc.m_Width, aLayer ) );
+
             VECTOR2I start = scale( { arc.m_StartX, arc.m_StartY } );
             VECTOR2I end = scale( { arc.m_EndX, arc.m_EndY } );
             VECTOR2I c = scale( KiROUND( VECTOR2D{ arc.m_CenterX, arc.m_CenterY } ) );
 
             int radius = scale( arc.m_Radius );
+
             if( start == end )
             {
                 shape->SetShape( SHAPE_T::CIRCLE );
@@ -2819,7 +2806,7 @@ std::vector<std::unique_ptr<PCB_SHAPE>> BOARD_BUILDER::buildPolygonShapes( const
             shape->SetShape( SHAPE_T::SEGMENT );
             shape->SetStart( start );
             shape->SetEnd( end );
-            shape->SetWidth( m_board.GetDesignSettings().GetLineThickness( layer ) );
+            shape->SetWidth( shapeWidth( seg.m_Width, aLayer ) );
             break;
         }
         default:
@@ -2829,6 +2816,84 @@ std::vector<std::unique_ptr<PCB_SHAPE>> BOARD_BUILDER::buildPolygonShapes( const
 
         shapes.push_back( std::move( shape ) );
     }
+
+    return shapes;
+}
+
+
+/**
+ * Get the outline width of a 0x28 shape.
+ *
+ * The width is stored on the outline primitives, not on the shape itself. Every chain seen
+ * so far is uniform, so the first block is enough.
+ */
+static uint32_t getShapeOutlineWidth( const BLK_0x28_SHAPE& aShape, const BRD_DB& aBoard )
+{
+    LL_WALKER segWalker( aShape.m_FirstSegmentPtr, aShape.m_Key, aBoard );
+
+    for( const auto& segBlock : segWalker )
+    {
+        switch( segBlock->GetBlockType() )
+        {
+        case 0x01:
+            return BlockDataAs<BLK_0x01_ARC>( *segBlock ).m_Width;
+
+        case 0x15:
+        case 0x16:
+        case 0x17:
+            return BlockDataAs<BLK_0x15_16_17_SEGMENT>( *segBlock ).m_Width;
+
+        default:
+            return 0;
+        }
+    }
+
+    return 0;
+}
+
+
+std::vector<std::unique_ptr<PCB_SHAPE>> BOARD_BUILDER::buildShape( const BLK_0x28_SHAPE& aShape,
+                                                                   BOARD_ITEM_CONTAINER& aParent )
+{
+    std::vector<std::unique_ptr<PCB_SHAPE>> shapes;
+
+    const PCB_LAYER_ID layer = getLayer( aShape.m_Layer );
+
+    SHAPE_POLY_SET polySet = shapeToPolySet( aShape );
+
+    if( polySet.OutlineCount() == 0 || polySet.Outline( 0 ).PointCount() < 3 )
+    {
+        wxLogTrace( traceAllegroBuilder, "Polygon (0x28) with key %#010x does not enclose an area, skipping",
+                    aShape.m_Key );
+        return shapes;
+    }
+
+    const bool filledInAllegro = ( aShape.GetFlags() & BLK_0x28_SHAPE::FLAGS::FILLED ) != 0;
+
+    // Some common layers are treated as outlines rather than filled regions, even if
+    // they were filled in Allegro. Primarily this is to do with KiCad's renderer,
+    // as opaque filled regions would obscure other objects, whereas in Allegro a solid fill
+    // is a fine dot pattern that does not obscure underlying layers.
+    const bool forceOutline = layer == Edge_Cuts || layer == F_CrtYd || layer == B_CrtYd;
+
+    const bool isFilled = filledInAllegro && !forceOutline;
+
+    // The width comes from the outline primitives. It is 0 on filled shapes and on some
+    // unfilled ones, which then fall back to the layer's default width in KiCad.
+    const uint32_t width_unscaled = getShapeOutlineWidth( aShape, m_brdDb );
+    int            width_iu = 0;
+
+    if( width_unscaled > 0 || !isFilled )
+        width_iu = shapeWidth( width_unscaled, layer );
+
+    std::unique_ptr<PCB_SHAPE> shape = std::make_unique<PCB_SHAPE>( &aParent );
+    shape->SetLayer( layer );
+    shape->SetShape( SHAPE_T::POLY );
+    shape->SetWidth( width_iu );
+    shape->SetPolyShape( polySet );
+    shape->SetFilled( isFilled );
+
+    shapes.push_back( std::move( shape ) );
 
     return shapes;
 }
@@ -3482,8 +3547,8 @@ static std::optional<FP_3DMODEL> build3DModel( const BRD_DB& aDb, const BLK_0x2B
 }
 
 
-void BOARD_BUILDER::addFootprintText( FOOTPRINT& aFp, GRAPHIC_DEDUP& aGraphics,
-                                      const BLK_0x30_STR_WRAPPER& aStrWrapper, bool& aValueFieldSet )
+void BOARD_BUILDER::addFootprintText( FOOTPRINT& aFp, GRAPHIC_DEDUP& aGraphics, const BLK_0x30_STR_WRAPPER& aStrWrapper,
+                                      uint32_t aRefDesFieldKey, uint32_t aValueFieldKey )
 {
     std::unique_ptr<PCB_TEXT> text = buildPcbText( aStrWrapper, aFp );
 
@@ -3498,7 +3563,8 @@ void BOARD_BUILDER::addFootprintText( FOOTPRINT& aFp, GRAPHIC_DEDUP& aGraphics,
     bool isAssembly = ( textSubclass == LAYER_INFO::SUBCLASS::ASSEMBLY_TOP
                         || textSubclass == LAYER_INFO::SUBCLASS::ASSEMBLY_BOTTOM );
 
-    if( textClass == LAYER_INFO::CLASS::REF_DES && isSilk )
+    // The caller has already chosen which texts own the built-in fields.
+    if( aStrWrapper.m_Key == aRefDesFieldKey )
     {
         // Visible silkscreen refdes updates the built-in REFERENCE field.
         // Unreferenced board-only footprints and '*' template placeholders keep their existing reference.
@@ -3521,8 +3587,19 @@ void BOARD_BUILDER::addFootprintText( FOOTPRINT& aFp, GRAPHIC_DEDUP& aGraphics,
             *refDes = PCB_FIELD( *text, FIELD_T::REFERENCE );
             refDes->SetTextAngle( text->GetTextAngle() ); // Set to absolute orientation
         }
+
+        return;
     }
-    else if( textClass == LAYER_INFO::CLASS::REF_DES && isAssembly )
+
+    if( aStrWrapper.m_Key == aValueFieldKey )
+    {
+        PCB_FIELD* const valField = aFp.GetField( FIELD_T::VALUE );
+        *valField = PCB_FIELD( *text, FIELD_T::VALUE );
+        return;
+    }
+
+    // Everything else becomes derived content: user fields or plain graphics.
+    if( textClass == LAYER_INFO::CLASS::REF_DES && ( isSilk || isAssembly ) )
     {
         // Assembly refdes becomes a text item with the magic ${REFERENCE}
         // if it's an un-referenced refdes (e.g. in an unplaced footprint)
@@ -3531,23 +3608,14 @@ void BOARD_BUILDER::addFootprintText( FOOTPRINT& aFp, GRAPHIC_DEDUP& aGraphics,
 
         aFp.Add( text.release() );
     }
-    else if( textClass == LAYER_INFO::CLASS::COMPONENT_VALUE && isAssembly )
+    else if( textClass == LAYER_INFO::CLASS::COMPONENT_VALUE )
     {
-        if( !aValueFieldSet )
-        {
-            // First COMPONENT_VALUE on assembly updates the built-in VALUE field
-            PCB_FIELD* valField = aFp.GetField( FIELD_T::VALUE );
-            *valField = PCB_FIELD( *text, FIELD_T::VALUE );
-            valField->SetTextAngle( text->GetTextAngle() ); // Set to absolute orientation
-            valField->SetVisible( false );
-            aValueFieldSet = true;
-        }
-        else
-        {
-            PCB_FIELD* field = new PCB_FIELD( *text, FIELD_T::USER, wxS( "Component Value" ) );
-            field->SetVisible( false );
-            aFp.Add( field, ADD_MODE::APPEND );
-        }
+        PCB_FIELD* field = new PCB_FIELD( *text, FIELD_T::USER, wxS( "Component Value" ) );
+
+        // By default, hide the component value field unless it's on the silkscreen
+        field->SetVisible( isSilk );
+
+        aFp.Add( field, ADD_MODE::APPEND );
     }
     else if( textClass == LAYER_INFO::CLASS::DEVICE_TYPE )
     {
@@ -3565,12 +3633,6 @@ void BOARD_BUILDER::addFootprintText( FOOTPRINT& aFp, GRAPHIC_DEDUP& aGraphics,
     {
         PCB_FIELD* field = new PCB_FIELD( *text, FIELD_T::USER, wxS( "User Part Number" ) );
         field->SetVisible( isSilk );
-        aFp.Add( field, ADD_MODE::APPEND );
-    }
-    else if( textClass == LAYER_INFO::CLASS::COMPONENT_VALUE && isSilk )
-    {
-        PCB_FIELD* field = new PCB_FIELD( *text, FIELD_T::USER, wxS( "Component Value" ) );
-        field->SetVisible( true );
         aFp.Add( field, ADD_MODE::APPEND );
     }
     else if( aGraphics.IsFirst( text.get() ) )
@@ -3714,13 +3776,71 @@ std::unique_ptr<FOOTPRINT> BOARD_BUILDER::buildFootprint( const BLK_0x2D_FOOTPRI
         }
     }
 
-    bool valueFieldSet = false;
+    // KiCad has one "real" REFERENCE and VALUE field per footprint, but Allegro can have
+    // several candidates for each. We choose the "best" once to be the "real" field and
+    // any remaining candidates are treated as plain graphics.
+    uint32_t refDesFieldKey = 0;
+    uint32_t valueFieldKey = 0;
+    int      refDesRank = -1;
+    int      valueRank = -1;
+
+    // Walk the text fields to determine the best REFERENCE and VALUE fields for this footprint
+    {
+        TYPED_LL_WALKER<BLK_0x30_STR_WRAPPER> fieldWalker{ aFpInstance.m_TextPtr, aFpInstance.m_Key, m_brdDb,
+                                                           MISMATCH_POLICY::LOG_TRACE };
+
+        for( const BLK_0x30_STR_WRAPPER& strWrapper : fieldWalker )
+        {
+            const uint8_t textClass = strWrapper.m_Layer.m_Class;
+            const uint8_t subclass = strWrapper.m_Layer.m_Subclass;
+
+            if( textClass == LAYER_INFO::CLASS::COMPONENT_VALUE )
+            {
+                // Prefer assembly values on the footprint's own side
+                int rank = 0;
+
+                const bool isAssembly = ( subclass == LAYER_INFO::SUBCLASS::ASSEMBLY_TOP
+                                          || subclass == LAYER_INFO::SUBCLASS::ASSEMBLY_BOTTOM );
+                const bool isOnBackSide = ( subclass == LAYER_INFO::SUBCLASS::ASSEMBLY_BOTTOM );
+
+                if( isAssembly )
+                    rank = ( isOnBackSide == backSide ) ? 2 : 1;
+
+                if( rank > valueRank )
+                {
+                    valueFieldKey = strWrapper.m_Key;
+                    valueRank = rank;
+                }
+
+                continue;
+            }
+
+            if( textClass == LAYER_INFO::CLASS::REF_DES )
+            {
+                // Likewise: silk refdes on the footprint's own side is preferred
+                int rank = 0;
+
+                const bool isSilk = ( subclass == LAYER_INFO::SUBCLASS::SILKSCREEN_TOP
+                                      || subclass == LAYER_INFO::SUBCLASS::SILKSCREEN_BOTTOM );
+                const bool isOnBackSide = ( subclass == LAYER_INFO::SUBCLASS::SILKSCREEN_BOTTOM );
+
+                if( isSilk )
+                    rank = ( isOnBackSide == backSide ) ? 2 : 1;
+
+                if( rank > refDesRank )
+                {
+                    refDesFieldKey = strWrapper.m_Key;
+                    refDesRank = rank;
+                }
+            }
+        }
+    }
 
     TYPED_LL_WALKER<BLK_0x30_STR_WRAPPER> textWalker{ aFpInstance.m_TextPtr, aFpInstance.m_Key, m_brdDb,
                                                       MISMATCH_POLICY::LOG_TRACE };
 
     for( const BLK_0x30_STR_WRAPPER& strWrapper : textWalker )
-        addFootprintText( *fp, fpGraphics, strWrapper, valueFieldSet );
+        addFootprintText( *fp, fpGraphics, strWrapper, refDesFieldKey, valueFieldKey );
 
     // Assembly drawing
     LL_WALKER assemblyWalker{ aFpInstance.m_AssemblyPtr, aFpInstance.m_Key, m_brdDb };
@@ -3760,17 +3880,6 @@ std::unique_ptr<FOOTPRINT> BOARD_BUILDER::buildFootprint( const BLK_0x2D_FOOTPRI
 
             for( std::unique_ptr<BOARD_ITEM>& item : shapes )
             {
-                // If we find shapes in the areas list, they are (presumably) filled.
-                // Maybe there's a flag to look at rather than just assuming this?
-                if( item->Type() == PCB_SHAPE_T )
-                {
-                    PCB_SHAPE& shape = static_cast<PCB_SHAPE&>( *item );
-
-                    // But in KiCad, courtyards are usually not filled even if they come in as "areas"
-                    if( shape.GetLayer() != F_CrtYd && shape.GetLayer() != B_CrtYd )
-                        shape.SetFilled( true );
-                }
-
                 if( fpGraphics.IsFirst( item.get() ) )
                     fp->Add( item.release() );
             }
@@ -4164,7 +4273,7 @@ void BOARD_BUILDER::createBoardShapes()
             if( layerIsZone( shapeData.m_Layer ) )
                 continue;
 
-            std::vector<std::unique_ptr<PCB_SHAPE>> shapeItems = buildPolygonShapes( shapeData, m_board );
+            std::vector<std::unique_ptr<PCB_SHAPE>> shapeItems = buildShape( shapeData, m_board );
             uint32_t                                idSeq = 0;
 
             for( std::unique_ptr<PCB_SHAPE>& shapeItem : shapeItems )
@@ -4223,7 +4332,7 @@ void BOARD_BUILDER::createBoardShapes()
             if( layerIsZone( shapeData.m_Layer ) )
                 continue;
 
-            std::vector<std::unique_ptr<PCB_SHAPE>> shapeItems = buildPolygonShapes( shapeData, m_board );
+            std::vector<std::unique_ptr<PCB_SHAPE>> shapeItems = buildShape( shapeData, m_board );
             uint32_t                                idSeq = 0;
 
             for( std::unique_ptr<PCB_SHAPE>& shapeItem : shapeItems )
@@ -4723,7 +4832,7 @@ std::unique_ptr<ZONE> BOARD_BUILDER::buildZone( const BLOCK_BASE&               
 
 const BLK_0x2C_TABLE* BOARD_BUILDER::resolveBoundaryTable( const BLK_0x28_SHAPE& aShape ) const
 {
-    uint32_t key = aShape.GetTablePtr();
+    uint32_t key = aShape.m_TablePtr;
 
     // Group nesting is one hop on tested boards. Safety limit to prevent infinite loops on corrupt data.
     static constexpr int MAX_GROUP_DEPTH = 8;
@@ -4985,7 +5094,7 @@ void BOARD_BUILDER::createZones()
         if( m_usedZoneFillShapes.contains( fillKey ) || fill.netCode == NETINFO_LIST::UNCONNECTED )
             continue;
 
-        const BLOCK_BASE* groupBlock = m_brdDb.GetObjectByKey( fill.shape->GetTablePtr() );
+        const BLOCK_BASE* groupBlock = m_brdDb.GetObjectByKey( fill.shape->m_TablePtr );
 
         if( !groupBlock || groupBlock->GetBlockType() != BLK_0x26_MATCH_GROUP::BLOCK_TYPE_CODE )
             continue;
@@ -5214,7 +5323,7 @@ void BOARD_BUILDER::applyZoneFills()
             fractured.ClearArcs();
             fractured.Fracture( /* aSimplify */ false );
 
-            const bool isDynCopperShape = ( fill.shape->m_Unknown2.value_or( 0 ) & 0x1000 ) != 0;
+            const bool isDynCopperShape = ( fill.shape->GetFlags() & BLK_0x28_SHAPE::FLAGS::DYNAMIC_SHAPE ) != 0;
 
             if( isDynCopperShape )
             {

@@ -100,7 +100,10 @@ protected:
         msg += wxT( "\n" );
 #endif
 
-        m_reporter->Report( msg, getSeverity( theGravity ) );
+        // A probe on this thread decides the severity once it knows whether the alternate loaded
+        REPORTER* reporter = STEP_PROBE_REPORTER::s_active ? STEP_PROBE_REPORTER::s_active : m_reporter;
+
+        reporter->Report( msg, getSeverity( theGravity ) );
     }
 
 private:
@@ -626,7 +629,7 @@ bool EXPORTER_STEP::buildFootprint3DShapes( FOOTPRINT* aFootprint, const VECTOR2
                         if( mainPath == altPath )
                             continue;
 
-                        // Match on the embedded name since cache files keep only its last extension
+                        // Match on the embedded name since cache files keep only the model extension
                         altFilenames.emplace_back( fname.Mid( baseName.length() + 1 ), altPath );
                     }
                 }

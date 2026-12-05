@@ -852,8 +852,33 @@ struct BLK_0x0A_DRC
 
 
 /**
- * Pin definition with shape type, drill character, coordinates, and size. Contains
- * version-dependent fields for the pad shape and drill character encoding.
+ * Decode a packed Allegro drill character field into a string.
+ *
+ * A four-byte buffer holding a NUL-terminated ASCII string of up to three
+ * characters.
+ *
+ * A zero first byte means the figure has no name.
+ */
+inline std::string UnpackDrillChars( uint32_t aPacked )
+{
+    std::string chars;
+
+    for( int ii = 0; ii < 4; ++ii )
+    {
+        const char ch = static_cast<char>( ( aPacked >> ( ii * 8 ) ) & 0xFF );
+
+        if( ch == '\0' || ch < ' ' || ch > '~' )
+            break;
+
+        chars.push_back( ch );
+    }
+
+    return chars;
+}
+
+
+/**
+ * Pin definition with marker shape, drill character string, coordinates and size.
  */
 struct BLK_0x0C_PIN_DEF
 {
@@ -884,15 +909,22 @@ struct BLK_0x0C_PIN_DEF
     uint32_t m_Unknown1;
     uint32_t m_Unknown2;
 
-    COND_LT<FMT_VER::V_172, uint8_t>  m_Shape;
-    COND_LT<FMT_VER::V_172, uint8_t>  m_DrillChar;
-    COND_LT<FMT_VER::V_172, uint16_t> m_UnknownPadding; // or drill char?
+    uint8_t m_Shape; ///< Marker shape, one of the values from MARKER_SHAPE enum
 
-    COND_GE<FMT_VER::V_172, uint32_t> m_Shape16x;
-    COND_GE<FMT_VER::V_172, uint32_t> m_DrillChars;
-    COND_GE<FMT_VER::V_172, uint32_t> m_Unknown_16x;
+    /**
+     * pre-V172: first drill character. Redundant with m_DrillChars.
+     * V172 and later: 0, or a 0x01 flag in a few figures (ABX00162 board)
+     */
+    uint8_t  m_DrillChar;
+    uint16_t m_UnknownPadding; ///< always 0
 
-    uint32_t m_Unknown4;
+    /**
+     * The drill character string, NUL terminated. Empty when the figure has no name.
+     */
+    uint32_t m_DrillChars;
+
+    COND_GE<FMT_VER::V_172, uint32_t> m_Unknown3;
+    COND_GE<FMT_VER::V_172, uint32_t> m_Unknown4;
 
     COND_GE<FMT_VER::V_180, uint32_t> m_Unknown5;
 
@@ -905,10 +937,10 @@ struct BLK_0x0C_PIN_DEF
 
     COND_GE_LT<FMT_VER::V_174, FMT_VER::V_180, uint32_t> m_Unknown8;
 
-    uint32_t GetShape() const
-    {
-        return m_Shape16x.value_or( m_Shape.value_or( 0 ) );
-    }
+    /**
+     * Return the drill characters as a string.
+     */
+    std::string GetDrillChars() const { return UnpackDrillChars( m_DrillChars ); }
 };
 
 
@@ -1305,11 +1337,11 @@ struct BLK_0x1C_PADSTACK
         uint32_t m_DrillOffsetX;
         uint32_t m_DrillOffsetY;
 
-        // Drill char presumably somewhere in here - can cross-match with 0x0C PIN_DEF to find
+        // Drill mark shape, the same enum as the 0x0C figures' shape byte
         uint8_t m_DrillMarkShape;
         // Mask or enum of pad flags, including plating
         uint8_t m_Flags;
-        // An ASCII char, or 0x00
+        // First drill character, or 0x00. Normally repeats the low byte of m_DrillChars.
         uint8_t m_DrillChar;
         uint8_t m_D;
 
@@ -1329,7 +1361,14 @@ struct BLK_0x1C_PADSTACK
 
         uint32_t m_TolerancePos;
         uint32_t m_ToleranceNeg;
-        uint32_t m_Unknown_2;
+
+        /**
+         * The drill character string, NUL terminated.
+         * Normally the first character repeats m_DrillChar, but a few
+         * padstacks leave m_DrillChar at 0.
+         */
+        uint32_t m_DrillChars;
+
         uint32_t m_SlotX;
         uint32_t m_SlotY;
         uint32_t m_Unknown_3;
@@ -1390,7 +1429,7 @@ struct BLK_0x1C_PADSTACK
         uint32_t m_DrillMarkSizeX;
         uint32_t m_DrillMarkSizeY;
         uint32_t m_DrillMarkShape;
-        uint32_t m_DrillChars; // Presumably 4 drill chars
+        uint32_t m_DrillChars; ///< NUL terminated within four bytes
 
         // Probably holds secondary drill parameters and other new V17.2 features
         std::array<uint32_t, 21> m_UnknownArr3;
@@ -1536,6 +1575,25 @@ struct BLK_0x1C_PADSTACK
         };
         return std::visit( Visitor{}, m_Header );
     }
+
+    /**
+     * Return the drill characters as a string.
+     */
+    std::string GetDrillChars() const
+    {
+        struct Visitor
+        {
+            std::string operator()( const HEADER_v16x& h ) const
+            {
+                return UnpackDrillChars( h.m_DrillChars );
+            }
+            std::string operator()( const HEADER_v17x& h ) const
+            {
+                return UnpackDrillChars( h.m_DrillChars );
+            }
+        };
+        return std::visit( Visitor{}, m_Header );
+    }
 };
 
 
@@ -1618,24 +1676,34 @@ struct BLK_0x1F_PADSTACK_DIM
 
 
 /**
- * Unknown purpose.
+ * One hatch direction of the fill (e.g. of a 0x28 SHAPE)
  *
- * Seems to contain one or two fixed-size arrays of uint32 values
- * (but they could be some set of fields).
+ * A hatched shape points at one of these through BLK_0x28_SHAPE::m_HatchPtr. The block owns the
+ * hatch lines Allegro drew for its direction, so the geometry can be reproduced exactly rather
+ * than re-hatched from the outline.
  *
- * This block is sometimes used at the parent of, e.g. line segments.
+ * m_Next leads to the next direction and the last one leads back to the shape, so a hatched
+ * shape and its hatch blocks form a ring.
  *
- * Only seen so far in Project Olympus 15061-1b.brd
+ * Only seen so far in Project Olympus 15061-1b.brd, on MANUFACTURING:SMD_TO_THRU_PIN, as two
+ * directions at 45 and 135 degrees.
  */
-struct BLK_0x20_UNKNOWN
+struct BLK_0x20_HATCH
 {
     static constexpr uint8_t BLOCK_TYPE_CODE = 0x20;
 
-    uint8_t                 m_Type;
-    uint16_t                m_R;
-    uint32_t                m_Key;
-    uint32_t                m_Next;
-    std::array<uint32_t, 7> m_UnknownArray1;
+    uint8_t  m_Type;
+    uint16_t m_R; ///< 1287 in every sample seen
+    uint32_t m_Key;
+    uint32_t m_Next; ///< next hatch direction, or the owning shape to close the ring
+
+    uint32_t m_FirstSegmentPtr; ///< key of the first hatch line segment
+    uint32_t m_LineWidth;       ///< width of the hatch lines
+    uint32_t m_Spacing;         ///< distance between hatch lines
+    uint32_t m_Unknown1;        ///< 0 in every sample
+    uint32_t m_Unknown2;        ///< 0 in every sample
+    uint32_t m_Unknown3;        ///< 1 on the first direction, 3 on the second; undecoded
+    uint32_t m_Angle;           ///< hatch angle in millidegrees: 45000 is 45 degrees
 
     COND_GE<FMT_VER::V_174, std::array<uint32_t, 10>> m_UnknownArray2;
 };
@@ -1806,36 +1874,94 @@ struct BLK_0x27_CSTRMGR_XREF
  */
 struct BLK_0x28_SHAPE
 {
+    enum FLAGS
+    {
+        FILLED = 0x1,
+        DYNAMIC_SHAPE = 0x1000,
+    };
+
     static constexpr uint8_t BLOCK_TYPE_CODE = 0x28;
 
     uint8_t    m_Type;
     LAYER_INFO m_Layer;
     uint32_t   m_Key;
     uint32_t   m_Next;
-    uint32_t   m_Ptr1;
-    uint32_t   m_Unknown1;
 
-    COND_GE<FMT_VER::V_172, uint32_t> m_Unknown2;
+    /**
+     * Parent of the shape. Can be a 0x2B footprint definition, 0x2D placed instance,
+     * 0x04 net assignment, or the a list terminator of the list that contains this shape.
+     */
+    uint32_t m_ParentPtr;
+    uint32_t m_Unknown1; ///< 0 on most board. Sometimes holds values that are not block keys
+
+    /**
+     * Flags for the shape.
+     *
+     * In earlier versions, these flags come later (m_Flags16x).
+     *
+     * Measured values include 0, 1, 2, 0x101, 0x1001, 0x3001 and 0x8001.
+     *
+     * See FLAGS for the meaning of the bits.
+     */
+    COND_GE<FMT_VER::V_172, uint32_t> m_Flags;
+
     COND_GE<FMT_VER::V_172, uint32_t> m_Unknown3;
 
-    uint32_t m_Ptr2;
+    uint32_t m_Ptr2; ///< 0x28 or 0x2D or 0 (usually 0)
+
+    /**
+     * Net-assignment chain entry (0x09) or track (0x05) for this shape, or 0.
+     */
     uint32_t m_Ptr3;
+
+    /**
+     * First 0x34 KEEPOUT block, or 0 when there is none.
+     *
+     * This defines holes in the shape.
+     */
     uint32_t m_FirstKeepoutPtr;
+
+    /**
+     * 0x01 or 0x15/0x16/0x17 segment or arc block, which forms the
+     * outline of the shape.
+     */
     uint32_t m_FirstSegmentPtr;
-    uint32_t m_Unknown4;
-    uint32_t m_Unknown5;
 
-    COND_GE<FMT_VER::V_172, uint32_t> m_TablePtr;
+    /**
+     * First 0x20 HATCH block, or 0 when there is no hatching
+     */
+    uint32_t m_HatchPtr;
 
-    uint32_t m_Ptr6;
+    /**
+     * Flags for the shape, stored here before V172 (see m_Flags).
+     */
+    COND_LT<FMT_VER::V_172, uint32_t> m_Flags16x;
 
-    COND_LT<FMT_VER::V_172, uint32_t> m_TablePtr_16x;
+    /**
+     * A 0x03 FIELD block holding a property of this shape, or 0.
+     *
+     * Roles seen include CLIP_DRAWING (0x88), 0x0110 and several file-local ones.
+     */
+    uint32_t m_FieldPtr;
+
+    /**
+     * A 0x2C TABLE, or a 0x26 MATCH_GROUP that resolves to one.
+     */
+    uint32_t m_TablePtr;
+
+    /**
+     * Always 0.
+     */
+    COND_GE<FMT_VER::V_172, uint32_t> m_UnusedZero;
 
     std::array<int32_t, 4> m_Coords;
 
-    uint32_t GetTablePtr() const
+    uint32_t GetFlags() const
     {
-        return m_TablePtr.value_or( m_TablePtr_16x.value_or( 0 ) );
+        if( m_Flags.has_value() )
+            return m_Flags.value();
+
+        return m_Flags16x.value_or( 0 );
     }
 };
 
