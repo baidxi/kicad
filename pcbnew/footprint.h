@@ -729,12 +729,14 @@ public:
      * @param aIncludeText set to true to transform text shapes.
      * @param aIncludeShapes set to true to transform footprint shapes.
      * @param aIncludePrivateItems set to true to include private items.
+     * @param aTextFilter returns false for texts and fields to leave out; ignored if empty.
      */
     void TransformFPShapesToPolySet( SHAPE_POLY_SET& aBuffer, PCB_LAYER_ID aLayer, int aClearance,
                                      int aError, ERROR_LOC aErrorLoc,
                                      bool aIncludeText = true,
                                      bool aIncludeShapes = true,
-                                     bool aIncludePrivateItems = false ) const;
+                                     bool aIncludePrivateItems = false,
+                                     const std::function<bool( const PCB_TEXT& )>& aTextFilter = {} ) const;
 
     /**
      * This function is the same as TransformFPShapesToPolySet but only generates text.
@@ -1204,26 +1206,6 @@ public:
     double ViewGetLOD( int aLayer, const KIGFX::VIEW* aView ) const override;
 
     virtual const BOX2I ViewBBox() const override;
-
-    /**
-     * Test for validity of a name of a footprint to be used in a footprint library
-     * ( no spaces, dir separators ... ).
-     *
-     * @param aName is the name in library to validate.
-     * @return true if the given name is valid
-     */
-    static bool IsLibNameValid( const wxString& aName );
-
-    /**
-     * Test for validity of the name in a library of the footprint ( no spaces, dir
-     * separators ... ).
-     *
-     * @param aUserReadable set to false to get the list of invalid characters or  true to get
-     *                      a readable form (i.e ' ' = 'space' '\\t'= 'tab').
-     *
-     * @return the list of invalid chars in the library name.
-     */
-    static const wxChar* StringLibNameInvalidChars( bool aUserReadable );
 
     /**
      * Return true if a board footprint differs from the library version.

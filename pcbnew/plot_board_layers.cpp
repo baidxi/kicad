@@ -987,12 +987,39 @@ void PlotLayerOutlines( BOARD* aBoard, PLOTTER* aPlotter, const LSET& aLayerMask
 
     int smallDrill = pcbIUScale.mmToIU( ADVANCED_CFG::GetCfg().m_SmallDrillMarkSize );
 
+    // Same footprint text rules as BRDITEMS_PLOTTER::PlotFootprintTextItems
+    auto plotFPText =
+            [&]( const PCB_TEXT& aText )
+            {
+                if( !aPlotParams.GetPlotFPText() )
+                    return false;
+
+                if( aText.Type() == PCB_FIELD_T )
+                {
+                    const PCB_FIELD& field = static_cast<const PCB_FIELD&>( aText );
+
+                    if( field.IsReference() )
+                        return aPlotParams.GetPlotReference();
+
+                    if( field.IsValue() )
+                        return aPlotParams.GetPlotValue();
+                }
+
+                if( aText.GetText() == wxT( "${REFERENCE}" ) )
+                    return aPlotParams.GetPlotReference();
+
+                if( aText.GetText() == wxT( "${VALUE}" ) )
+                    return aPlotParams.GetPlotValue();
+
+                return true;
+            };
+
     SHAPE_POLY_SET outlines;
 
     for( PCB_LAYER_ID layer : aLayerMask.Seq( aLayerMask.SeqStackupForPlotting() ) )
     {
         outlines.RemoveAllContours();
-        aBoard->ConvertBrdLayerToPolygonalContours( layer, outlines, aPlotter->RenderSettings() );
+        aBoard->ConvertBrdLayerToPolygonalContours( layer, outlines, aPlotter->RenderSettings(), plotFPText );
 
         outlines.Simplify();
 
@@ -1130,22 +1157,24 @@ void GenerateLayerPoly( SHAPE_POLY_SET* aResult, BOARD *aBoard, PLOTTER* aPlotte
                 }
             };
 
+    // Returns false when the plot options hide the text
     auto handleFPTextItem =
-            [&]( const PCB_TEXT& aText )
+            [&]( const PCB_TEXT& aText ) -> bool
             {
                 if( !aPlotFPText )
-                    return;
+                    return false;
 
                 if( aText.GetText() == wxT( "${REFERENCE}" ) && !aPlotReferences )
-                    return;
+                    return false;
 
                 if( aText.GetText() == wxT( "${VALUE}" ) && !aPlotValues )
-                    return;
+                    return false;
 
                 if( inflate != 0 )
                     aText.TransformTextToPolySet( exactPolys, 0, maxError, ERROR_OUTSIDE );
 
                 aText.TransformTextToPolySet( *aResult, inflate, maxError, ERROR_OUTSIDE );
+                return true;
             };
 
     auto handleTextBoxItem =
@@ -1194,10 +1223,10 @@ void GenerateLayerPoly( SHAPE_POLY_SET* aResult, BOARD *aBoard, PLOTTER* aPlotte
                 if( field->IsValue() && !aPlotValues )
                     continue;
 
-                if( field->IsVisible() && field->IsOnLayer( aLayer ) )
+                if( field->IsVisible() && field->IsOnLayer( aLayer )
+                        && handleFPTextItem( static_cast<const PCB_TEXT&>( *field ) ) )
                 {
                     aPlotter->MarkFootprintPlotted( footprint );
-                    handleFPTextItem( static_cast<const PCB_TEXT&>( *field ) );
                 }
             }
 
@@ -1205,13 +1234,20 @@ void GenerateLayerPoly( SHAPE_POLY_SET* aResult, BOARD *aBoard, PLOTTER* aPlotte
             {
                 if( item->IsOnLayer( aLayer ) )
                 {
-                    aPlotter->MarkFootprintPlotted( footprint );
+                    if( item->Type() == PCB_REFERENCE_IMAGE_T )
+                        continue;
 
                     if( item->Type() == PCB_TEXT_T )
                     {
-                        handleFPTextItem( static_cast<const PCB_TEXT&>( *item ) );
+                        if( handleFPTextItem( static_cast<const PCB_TEXT&>( *item ) ) )
+                            aPlotter->MarkFootprintPlotted( footprint );
+
+                        continue;
                     }
-                    else if( item->Type() == PCB_TEXTBOX_T )
+
+                    aPlotter->MarkFootprintPlotted( footprint );
+
+                    if( item->Type() == PCB_TEXTBOX_T )
                     {
                         handleTextBoxItem( static_cast<const PCB_TEXTBOX&>( *item ) );
                     }

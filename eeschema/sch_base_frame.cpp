@@ -21,6 +21,7 @@
 #include <algorithm>
 #include <advanced_config.h>
 #include <base_units.h>
+#include <name_validation.h>
 #include <kiplatform/environment.h>
 #include <kiplatform/io.h>
 #include <kiplatform/ui.h>
@@ -765,6 +766,19 @@ wxString SCH_BASE_FRAME::SelectLibrary( const wxString& aDialogTitle, const wxSt
 
         case wxID_OK:
             libraryName = dlg.GetTextSelection();
+
+            if( libraryName.IsEmpty() )
+            {
+                DisplayError( this, _( "A library must be specified." ) );
+                break;
+            }
+            else if( LIB_ID::FixIllegalLibNicknameChars( libraryName ) != UTF8( libraryName ) )
+            {
+                DisplayError( this, wxString::Format( _( "Library name may not contain '%s'." ),
+                                                      GetLibNicknameForbiddenCharsForDisplay() ) );
+                break;
+            }
+
             Prj().SetRString( PROJECT::SCH_LIB_SELECT, libraryName );
             dlg.GetExtraCheckboxValues();
             return libraryName;
@@ -783,6 +797,19 @@ wxString SCH_BASE_FRAME::SelectLibrary( const wxString& aDialogTitle, const wxSt
             }
 
             libraryName = fn.GetName();
+
+            if( fn.GetFullPath().IsEmpty() )
+            {
+                // An error message here would just be nagging....
+                break;
+            }
+            else if( LIB_ID::FixIllegalLibNicknameChars( libraryName ) != UTF8( libraryName ) )
+            {
+                DisplayError( this, wxString::Format( _( "Library name may not contain '%s'." ),
+                                                      GetLibNicknameForbiddenCharsForDisplay() ) );
+                break;
+            }
+
             Prj().SetRString( PROJECT::SCH_LIB_PATH, fn.GetPath() );
 
             LIBRARY_TABLE_SCOPE scope = tableChooser.GetUseGlobalTable() ? LIBRARY_TABLE_SCOPE::GLOBAL

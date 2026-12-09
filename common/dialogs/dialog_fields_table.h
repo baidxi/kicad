@@ -149,6 +149,7 @@ protected:
     // Set bitmap and tooltip according to left panel visibility
     void setSideBarButtonLook( bool aIsLeftPanelCollapsed );
 
+    void refreshAfterCellEdit();
     void OnTableValueChanged( wxGridEvent& event ) override;
     void OnTableColSize( wxGridSizeEvent& event ) override;
     void OnTableLabelClick( wxGridEvent& event ) override;
@@ -172,7 +173,6 @@ protected:
 
     void OnPageChanged( wxNotebookEvent& aEvent ) override;
     void OnPreviewRefresh( wxCommandEvent& aEvent ) override;
-    void OnOutputFileBrowseClicked( wxCommandEvent& aEvent ) override;
     void OnExport( wxCommandEvent& aEvent ) override;
     void OnSidebarToggle( wxCommandEvent& event ) override;
 
@@ -206,6 +206,7 @@ protected:
 protected:
     FIELDS_TABLE_SETTINGS&     m_cfgDialogSettings;
     FIELDS_TABLE_BOM_SETTINGS& m_cfgBomSettings;
+    bool                       m_filterRefreshPending = false;
     JOB_EXPORT_BOM*            m_job;
 
     VIEW_CONTROLS_GRID_DATA_MODEL* m_viewControlsDataModel = nullptr;
