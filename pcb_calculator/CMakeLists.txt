@@ -26,6 +26,8 @@ set( PCB_CALCULATOR_SRCS
     calculator_panels/panel_eseries_display_base.cpp
     calculator_panels/panel_galvanic_corrosion.cpp
     calculator_panels/panel_galvanic_corrosion_base.cpp
+    calculator_panels/panel_impedance.cpp
+    calculator_panels/panel_impedance_base.cpp
     calculator_panels/panel_electrical_spacing.cpp
     calculator_panels/panel_electrical_spacing_base.cpp
     calculator_panels/iec60664.cpp
@@ -68,6 +70,9 @@ set( PCB_CALCULATOR_SRCS
     dialogs/dialog_regulator_form.cpp
     pcb_calculator_utils.cpp
     resistor_substitution_utils.cpp
+    stackup_impedance.cpp
+    stackup_presets.cpp
+    stackup_transfer.cpp
     )
 
 if( WIN32 )

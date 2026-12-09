@@ -22,6 +22,7 @@
 #include <settings/common_settings.h>
 #include <settings/json_settings_internals.h>
 #include <settings/parameters.h>
+#include <stackup_transfer.h>
 #include <wx/config.h>
 
 
@@ -33,7 +34,7 @@ PCB_CALCULATOR_SETTINGS::PCB_CALCULATOR_SETTINGS() :
         APP_SETTINGS_BASE( "pcb_calculator", pcbCalculatorSchemaVersion ), m_Attenuators(),
         m_BoardClassUnits( 0 ), m_ColorCodeTolerance( 0 ), m_Electrical(), m_LastPage( 1 ),
         m_Regulators(), m_cableSize(), m_wavelength(), m_TrackWidth(), m_TransLine(), m_ViaSize(),
-        m_RDivider()
+        m_RDivider(), m_Impedance()
 {
     // Build settings:
     m_params.emplace_back( new PARAM<int>( "board_class_units", &m_BoardClassUnits, 0 ) );
@@ -318,6 +319,47 @@ PCB_CALCULATOR_SETTINGS::PCB_CALCULATOR_SETTINGS() :
             &m_CorrosionTable.show_symbols, true ) );
 
     m_params.emplace_back( new PARAM<int>( "r_divider.mode", &m_RDivider.mode, 0 ) );
+    m_params.emplace_back( new PARAM<wxString>( "impedance.manufacturer",
+                                                &m_Impedance.manufacturer, "" ) );
+    m_params.emplace_back( new PARAM<wxString>( "impedance.stackup", &m_Impedance.stackup, "" ) );
+    m_params.emplace_back( new PARAM<int>( "impedance.layer", &m_Impedance.layer, 0 ) );
+    m_params.emplace_back( new PARAM<int>( "impedance.model", &m_Impedance.model, 0 ) );
+    m_params.emplace_back( new PARAM<int>( "impedance.mode", &m_Impedance.mode, 0 ) );
+    m_params.emplace_back( new PARAM<int>( "impedance.solve_for", &m_Impedance.solve_for, 0 ) );
+    m_params.emplace_back( new PARAM<int>( "impedance.length_unit", &m_Impedance.length_unit, 0 ) );
+    m_params.emplace_back( new PARAM<int>( "impedance.frequency_unit",
+                                           &m_Impedance.frequency_unit, 0 ) );
+    m_params.emplace_back( new PARAM<wxString>( "impedance.impedance", &m_Impedance.impedance,
+                                                "50" ) );
+    m_params.emplace_back( new PARAM<wxString>( "impedance.frequency", &m_Impedance.frequency,
+                                                "1" ) );
+    m_params.emplace_back( new PARAM<wxString>( "impedance.width", &m_Impedance.width, "" ) );
+    m_params.emplace_back( new PARAM<wxString>( "impedance.gap", &m_Impedance.gap, "0.15" ) );
+    m_params.emplace_back( new PARAM<wxString>( "impedance.loss_tangent",
+                                                &m_Impedance.loss_tangent, "0.02" ) );
+    m_params.emplace_back( new PARAM<int>( "impedance.solder_mask", &m_Impedance.solder_mask, 1 ) );
+    m_params.emplace_back( new PARAM<wxString>( "impedance.mask_epsilon_r",
+                                                &m_Impedance.mask_epsilon_r, "3.5" ) );
+    m_params.emplace_back( new PARAM<wxString>( "impedance.netclass", &m_Impedance.netclass,
+                                                "" ) );
+    m_params.emplace_back( new PARAM_LAMBDA<nlohmann::json>( "impedance.custom_stackup",
+            // Null until the page has built the custom stackup
+            [&]() -> nlohmann::json
+            {
+                if( m_Impedance.custom.copperLayers < 2 )
+                    return nlohmann::json();
+
+                return StackupToJsonValue( m_Impedance.custom, 0.0 );
+            },
+            [&]( nlohmann::json aJson )
+            {
+                m_Impedance.custom = IMPEDANCE_STACKUP();
+
+                if( !aJson.is_null() )
+                    StackupFromJsonValue( aJson, m_Impedance.custom );
+            },
+            nlohmann::json() ) );
+
     m_params.emplace_back( new PARAM<wxString>( "r_divider.ratio", &m_RDivider.ratio, "1" ) );
     m_params.emplace_back( new PARAM<wxString>( "r_divider.vin", &m_RDivider.vin, "5" ) );
     m_params.emplace_back( new PARAM<wxString>( "r_divider.vout", &m_RDivider.vout, "1.2" ) );

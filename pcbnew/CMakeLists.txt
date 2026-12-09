@@ -445,6 +445,7 @@ set( PCBNEW_CLASS_SRCS
     board_outline_splitter.cpp
     convert_shape_list_to_polygon.cpp
     cross-probing.cpp
+    pcb_calculator_bridge.cpp
     downgrade/board_downgrade.cpp
     pcb_io/kicad_sexpr/writers/pcb_writer_v9.cpp
     pcb_io/kicad_sexpr/writers/pcb_writer_v10.cpp

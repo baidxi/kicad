@@ -108,4 +108,10 @@ private:
 
 extern const wxString DataFileNameExt;
 
+/**
+ * @return true when the calculator runs as its own program.  It then shares no KIWAY with
+ *         a PCB editor, so it cannot read or update the board that is open there.
+ */
+bool CalculatorRunsStandalone();
+
 #endif // PCB_CALCULATOR_H

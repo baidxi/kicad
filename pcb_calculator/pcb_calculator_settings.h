@@ -23,6 +23,7 @@
 #include <array>
 #include <unordered_map>
 #include <settings/app_settings.h>
+#include <stackup_impedance.h>
 
 // Deafult value for TI LM317
 #define DEFAULT_REGULATOR_RESTOL "1"
@@ -210,6 +211,29 @@ public:
         int      series;
     };
 
+    struct CONTROLLED_IMPEDANCE
+    {
+        wxString manufacturer;   ///< Fabricator name, "custom" for the custom stackup, or
+                                 ///< empty for the stackup of the open board
+        wxString stackup;        ///< The fabricator's identifier of the stackup
+        IMPEDANCE_STACKUP custom; ///< The stackup the user builds on the page; empty until
+                                  ///< the page is first used
+        int      layer = 0;
+        int      model = 0;
+        int      mode = 0;
+        int      solve_for = 0;
+        int      length_unit = 0;
+        int      frequency_unit = 0;
+        wxString impedance;
+        wxString frequency;
+        wxString width;
+        wxString gap;
+        wxString loss_tangent;
+        int      solder_mask = 1;
+        wxString mask_epsilon_r;
+        wxString netclass;
+    };
+
     PCB_CALCULATOR_SETTINGS();
 
     virtual ~PCB_CALCULATOR_SETTINGS() {}
@@ -245,6 +269,8 @@ public:
     CORROSION_TABLE m_CorrosionTable;
 
     R_DIVIDER m_RDivider;
+
+    CONTROLLED_IMPEDANCE m_Impedance;
 };
 
 #endif

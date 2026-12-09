@@ -138,6 +138,7 @@ set( QA_PCBNEW_SRCS
     test_pad_setters.cpp
     test_pad_swap_positions.cpp
     test_pad_tenting.cpp
+    test_pcb_calculator_bridge.cpp
     test_plot_edge_cuts_drill_marks.cpp
     test_plot_job_layers.cpp
     test_plot_job_color_theme.cpp

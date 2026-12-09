@@ -29,6 +29,21 @@
 const wxString PcbCalcDataFileExt( wxT( "pcbcalc" ) );
 
 
+namespace
+{
+
+// Set at start-up when the calculator runs as its own program
+bool s_standalone = false;
+
+} // namespace
+
+
+bool CalculatorRunsStandalone()
+{
+    return s_standalone;
+}
+
+
 namespace PCBCALC {
 
 static struct IFACE : public KIFACE_BASE
@@ -86,6 +101,8 @@ KIFACE_API KIFACE* KIFACE_GETTER(  int* aKIFACEversion, int aKiwayVersion, PGM_B
 
 bool IFACE::OnKifaceStart( PGM_BASE* aProgram, int aCtlBits, KIWAY* aKiway )
 {
+    s_standalone = ( aCtlBits & KFCTL_STANDALONE ) != 0;
+
     InitSettings( new PCB_CALCULATOR_SETTINGS );
     aProgram->GetSettingsManager().RegisterSettings( KifaceSettings() );
     start_common( aCtlBits );

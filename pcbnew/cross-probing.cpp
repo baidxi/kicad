@@ -62,6 +62,7 @@
 #include <widgets/pcb_design_block_pane.h>
 #include <widgets/kistatusbar.h>
 #include <project_pcb.h>
+#include <pcb_calculator_bridge.h>
 #include <footprint_import_reconciler.h>
 #include <import_local_footprint_libs.h>
 #include <import_net_reconciler.h>
@@ -911,6 +912,34 @@ void PCB_EDIT_FRAME::KiwayMailIn( KIWAY_MAIL_EVENT& mail )
     case MAIL_PCB_PROJECT_SETTINGS_CHANGED:
         ReloadProjectFileSettings();
         break;
+
+    case MAIL_PCB_GET_STACKUP:
+        payload = BoardStackupForCalculator( *GetBoard() );
+        break;
+
+    case MAIL_PCB_SET_STACKUP:
+    {
+        wxString error;
+
+        if( ApplyStackupFromCalculator( *this, payload, error ) )
+            payload = "success";
+        else
+            payload = std::string( error.ToUTF8().data() );
+
+        break;
+    }
+
+    case MAIL_PCB_ADD_NETCLASS:
+    {
+        wxString error;
+
+        if( AddNetclassFromCalculator( *this, payload, error ) )
+            payload = "success";
+        else
+            payload = std::string( error.ToUTF8().data() );
+
+        break;
+    }
 
     case MAIL_RELOAD_LIB:
     {

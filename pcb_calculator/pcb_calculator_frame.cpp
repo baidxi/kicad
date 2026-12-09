@@ -42,6 +42,7 @@
 #include <calculator_panels/panel_board_class.h>
 #include <calculator_panels/panel_cable_size.h>
 #include <calculator_panels/panel_galvanic_corrosion.h>
+#include <calculator_panels/panel_impedance.h>
 #include <calculator_panels/panel_color_code.h>
 #include <calculator_panels/panel_electrical_spacing.h>
 #include <calculator_panels/panel_r_calculator.h>
@@ -187,6 +188,7 @@ void PCB_CALCULATOR_FRAME::loadPages()
     AddCalculator( new PANEL_WAVELENGTH( m_treebook ), _( "Wavelength" ) );
     AddCalculator( new PANEL_RF_ATTENUATORS( m_treebook ), _( "RF Attenuators" ) );
     AddCalculator( new PANEL_TRANSLINE( m_treebook ), _( "Transmission Lines") );
+    AddCalculator( new PANEL_IMPEDANCE( m_treebook ), _( "Controlled Impedance" ) );
 
     m_treebook->AddPage( nullptr, _( "Memo" ) );
 

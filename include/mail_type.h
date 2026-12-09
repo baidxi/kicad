@@ -70,6 +70,9 @@ enum MAIL_T
     MAIL_LIB_HAS_UNSAVED,       // Whether a library editor holds unsaved edits in any tab; replies "yes" or "no"
     MAIL_REVIEW_LIBRARY_UPDATES, // Offer to update placed symbols or footprints from their libraries
     MAIL_SCH_GET_CURRENT_SHEET, // Fetch the currently displayed schematic sheet path
+    MAIL_PCB_GET_STACKUP,       // CALC->PCB fetch the board stackup; replies with a JSON description
+    MAIL_PCB_SET_STACKUP,       // CALC->PCB replace the board stackup with a JSON description
+    MAIL_PCB_ADD_NETCLASS,      // CALC->PCB add a net class described in JSON
 };
 
 /**

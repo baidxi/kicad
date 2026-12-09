@@ -38,6 +38,8 @@
 #include <api/api_plugin_manager.h>
 #include <id.h>
 #include <kiface_base.h>
+#include <kiway.h>
+#include <kiway_player.h>
 #include <dialogs/dialog_configure_paths.h>
 #include <eda_doc.h>
 #include <launch_ext.h>
@@ -265,7 +267,14 @@ int COMMON_CONTROL::Execute( const TOOL_EVENT& aEvent )
     wxString param;
 
     if( aEvent.IsAction( &ACTIONS::showCalculatorTools ) )
+    {
+        // The calculator reads and updates the board open in the PCB editor, which only
+        // works when both are in the same process.  Elsewhere it stays a program of its own.
+        if( m_frame->GetFrameType() == FRAME_PCB_EDITOR )
+            return showCalculator();
+
         execFile = PCB_CALCULATOR_EXE;
+    }
     else
         wxFAIL_MSG( "Execute(): unexpected request" );
 
@@ -273,6 +282,22 @@ int COMMON_CONTROL::Execute( const TOOL_EVENT& aEvent )
         return 0;
 
     return Execute( execFile, param );
+}
+
+
+int COMMON_CONTROL::showCalculator()
+{
+    KIWAY_PLAYER* calculator = m_frame->Kiway().Player( FRAME_CALC, true );
+
+    if( !calculator )
+        return 0;
+
+    if( !calculator->IsVisible() )
+        calculator->Show( true );
+
+    calculator->Raise();
+
+    return 0;
 }
 
 

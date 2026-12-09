@@ -48,6 +48,12 @@ public:
     int ShowPlayer( const TOOL_EVENT& aEvent );
     int Quit( const TOOL_EVENT& aEvent );
     int Execute( const TOOL_EVENT& aEvent );
+
+    /**
+     * Open the calculator tools in this process, so that they can exchange the board with
+     * the PCB editor over the KIWAY.
+     */
+    int showCalculator();
     int ShowProjectManager( const TOOL_EVENT& aEvent );
 
     int ShowHelp( const TOOL_EVENT& aEvent );
