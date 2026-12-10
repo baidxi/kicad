@@ -2923,8 +2923,11 @@ ALTIUM_PCB::HelperEmbedBody6Model( FOOTPRINT* aFootprint, const std::vector<STEP
         }
     }
 
-    // The name tells a generated body apart from a model that came with the design
-    const wxString modelName = wxT( "altium_body_" ) + hash.digest().ToString() + wxT( ".step" );
+    // The name tells a generated body apart from a model that came with the design.  The digest
+    // is a std::string, so it is converted explicitly: where wxString stores wchar_t there is no
+    // operator+ that takes a wide literal and a std::string.
+    const wxString digestStr = wxString( hash.digest().ToString() );
+    const wxString modelName = wxString( wxT( "altium_body_" ) ) + digestStr + wxT( ".step" );
 
     EMBEDDED_FILES* embeddedFiles = aFootprint->GetEmbeddedFiles();
     const auto&     files = embeddedFiles->EmbeddedFileMap();
