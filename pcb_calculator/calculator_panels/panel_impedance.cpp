@@ -21,6 +21,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 #include <confirm.h>
 #include <kiway.h>
@@ -33,7 +34,9 @@
 #include <stackup_presets.h>
 #include <stackup_transfer.h>
 
+#include <wx/msgdlg.h>
 #include <wx/settings.h>
+#include <wx/utils.h>
 
 namespace
 {

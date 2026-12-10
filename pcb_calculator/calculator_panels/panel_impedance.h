@@ -22,6 +22,7 @@
 
 #include <optional>
 #include <string>
+#include <vector>
 
 #include "panel_impedance_base.h"
 #include <mail_type.h>

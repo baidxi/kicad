@@ -22,17 +22,21 @@
  */
 
 #include <algorithm>
+#include <map>
 
 #include <confirm.h>
 #include <lib_id.h>
 #include <project_sch.h>
+#include <sch_edit_frame.h>
 #include <sch_field.h>
+#include <sch_screen.h>
 #include <sch_symbol.h>
-#include <symbol_edit_frame.h>
 #include <libraries/symbol_library_adapter.h>
 #include <template_fieldnames.h>
 
+#include <wx/button.h>
 #include <wx/listctrl.h>
+#include <wx/sizer.h>
 #include <wx/statline.h>
 #include <wx/stattext.h>
 

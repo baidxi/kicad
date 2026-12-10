@@ -19,6 +19,8 @@
 
 #include <stackup_transfer.h>
 
+#include <utility>
+
 #include <nlohmann/json.hpp>
 #include <wx/intl.h>
 
