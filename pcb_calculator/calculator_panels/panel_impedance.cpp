@@ -21,6 +21,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 #include <confirm.h>
 #include <kiway.h>
@@ -33,7 +34,9 @@
 #include <stackup_presets.h>
 #include <stackup_transfer.h>
 
+#include <wx/msgdlg.h>
 #include <wx/settings.h>
+#include <wx/utils.h>
 
 namespace
 {
@@ -963,7 +966,7 @@ void PANEL_IMPEDANCE::fillGrid()
                                      layerTypeName( layer.type ) );
         // Copper has no material of its own, whatever brought the stackup
         m_stackupGrid->SetCellValue( static_cast<int>( row ), GRID_MATERIAL,
-                                     layer.type == FAB_LAYER_TYPE::COPPER ? wxS( "-" )
+                                     layer.type == FAB_LAYER_TYPE::COPPER ? wxString( wxS( "-" ) )
                                                                           : layer.material );
         m_stackupGrid->SetCellValue( static_cast<int>( row ), GRID_THICKNESS,
                                      formatNumber( layer.thickness / unit ) );

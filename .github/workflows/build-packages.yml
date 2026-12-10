@@ -795,13 +795,35 @@ jobs:
         with:
           fetch-depth: 0
 
+      # windows-2022 no longer guarantees ninja on PATH, and CMake then aborts
+      # with 'unable to find a build program corresponding to "Ninja"' before it
+      # ever gets to compiler detection - the follow-up "CMAKE_C_COMPILER not
+      # set" errors are only fallout from that.  Fetch the official release
+      # (pinned, so the URL stays valid and the generator is reproducible) and
+      # put it on PATH for every later step, including the stock library builds.
+      - name: Install Ninja
+        run: |
+          $dest = Join-Path $env:RUNNER_TEMP 'ninja'
+          New-Item -ItemType Directory -Force -Path $dest | Out-Null
+          $zip = Join-Path $env:RUNNER_TEMP 'ninja-win.zip'
+          curl.exe -fL --retry 5 --retry-all-errors --retry-delay 5 `
+            -o $zip `
+            https://github.com/ninja-build/ninja/releases/download/v1.12.1/ninja-win.zip
+          if( $LASTEXITCODE -ne 0 ) { throw "Failed to download ninja-win.zip" }
+          Expand-Archive -Path $zip -DestinationPath $dest -Force
+          # ASCII, not utf8: Windows PowerShell's utf8 writes a BOM, which would
+          # corrupt the line it appends to the runner's GITHUB_PATH file.
+          "$dest" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding ascii
+          & "$dest\ninja.exe" --version
+
       - name: Checkout vcpkg
         run: |
           # Pin to a release tag instead of master: the generated manifest's
-          # builtin-baseline becomes the cloned HEAD, and the pinned overrides
-          # in vcpkg.json (wxwidgets 3.3.3#2, ngspice 46#0, glm 0.9.9.8#2)
-          # stop resolving once the registry drifts away from them - the
-          # configure then dies inside "vcpkg install" with no visible cause.
+          # builtin-baseline becomes the cloned HEAD, and the private wxwidgets-*
+          # port plus the pinned overrides in vcpkg.json (ngspice 47#0,
+          # glm 0.9.9.8#2, protobuf 6.33.4#2) stop resolving once the registry
+          # drifts away from them - the configure then dies inside
+          # "vcpkg install" with no visible cause.
           #
           # No --depth 1: resolving an override fetches the port's historical
           # git tree via "git read-tree", which needs full history - a shallow
@@ -900,17 +922,24 @@ jobs:
             }
           }
 
-      # The in-tree vcpkg.json references KiCad's private "wxwidgets-33" port and
-      # pins versions that the mainline registry does not carry.  Generate a build
-      # variant that uses the mainline "wxwidgets" port, keeps the remaining
+      # The in-tree vcpkg.json references KiCad's private "wxwidgets-*" port (it
+      # is renamed whenever the wx version it packages changes: -33, -34, ...)
+      # and pins versions that the mainline registry does not carry.  Generate a
+      # build variant that uses the mainline "wxwidgets" port, keeps the remaining
       # official overrides and drops the ngspice override (supplied by an overlay
       # port instead).
       - name: Prepare vcpkg manifest variant
         run: |
           $src = Get-Content vcpkg.json -Raw | ConvertFrom-Json
 
-          # Map KiCad's private "wxwidgets-33" port onto the mainline "wxwidgets"
-          # port.  KEEP the webview feature: libs/kiplatform compiles against
+          # Map KiCad's private "wxwidgets-*" port onto the mainline "wxwidgets"
+          # port.  Match on the prefix rather than on one exact name: upstream
+          # renames the port whenever the packaged wx version changes (already
+          # -33 -> -34), and a stale literal leaves the manifest pointing at a
+          # port the registry does not have, so the configure dies with
+          # "ports/wxwidgets-34: error: wxwidgets-34 does not exist".
+          #
+          # KEEP the webview feature: libs/kiplatform compiles against
           # wxWebView, and without it the wx build turns wxUSE_WEBVIEW off -
           # wx/webview.h then declares nothing and the kiplatform webview port
           # fails with C2027 "use of undefined type 'wxWebView'".  The
@@ -919,7 +948,7 @@ jobs:
           # provides under that name.
           foreach( $dep in $src.dependencies )
           {
-            if( $dep -is [pscustomobject] -and $dep.name -eq 'wxwidgets-33' )
+            if( $dep -is [pscustomobject] -and $dep.name -like 'wxwidgets*' )
             {
               $dep.name = 'wxwidgets'
             }
@@ -932,11 +961,14 @@ jobs:
           $src.dependencies += 'webview2'
 
           # Keep official overrides except ngspice (supplied by an overlay port,
-          # see the next step).  glm stays pinned: the mainline 0.9.9.9 port is
-          # broken per the upstream comment.
+          # see the next step) and the private wxwidgets-* pin, whose version does
+          # not exist in the mainline registry - an override carries no port name
+          # rewriting, so it has to be dropped.  glm stays pinned: the mainline
+          # 0.9.9.9 port is broken per the upstream comment.
           if( $src.PSObject.Properties[ 'overrides' ] )
           {
-            $kept = @( $src.overrides | Where-Object { $_.name -notin 'wxwidgets-33', 'ngspice' } )
+            $kept = @( $src.overrides |
+                       Where-Object { $_.name -notlike 'wxwidgets*' -and $_.name -ne 'ngspice' } )
             if( $kept.Count -gt 0 ){ $src.overrides = $kept }
             else { $src.PSObject.Properties.Remove( 'overrides' ) }
           }
@@ -1016,6 +1048,15 @@ jobs:
           {
             throw "vcpkg toolchain not found at '$toolchain' (VCPKG_ROOT='$env:VCPKG_DIR').  The 'Checkout vcpkg'/'Bootstrap vcpkg' steps must have failed, or VCPKG_ROOT resolved to a different installation."
           }
+          # Ninja has to be resolvable by CMake: when it is missing the generator
+          # check fails first and the log shows only the misleading "CMAKE_C_COMPILER
+          # not set" / "CMAKE_CXX_COMPILER not set" follow-ups.
+          $ninja = Get-Command ninja -CommandType Application -ErrorAction SilentlyContinue
+          if( -not $ninja )
+          {
+            throw "ninja not found on PATH; the 'Install Ninja' step must have failed."
+          }
+          Write-Host "ninja        = $($ninja.Source)"
           # Spell the build type out literally: a literal keeps the CMake
           # cache clean of any shell-quoting artefacts (a stray
           # '$env:CMAKE_BUILD_TYPE' leaked into the cache once and broke the

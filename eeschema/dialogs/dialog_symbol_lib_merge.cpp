@@ -21,6 +21,11 @@
  * this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include <algorithm>
+#include <memory>
+#include <optional>
+#include <utility>
+
 #include <confirm.h>
 #include <common.h>
 #include <kiway.h>
@@ -34,9 +39,17 @@
 #include <libraries/library_table.h>
 #include <libraries/symbol_library_adapter.h>
 
+#include <wx/button.h>
 #include <wx/checklst.h>
+#include <wx/filefn.h>
+#include <wx/filename.h>
+#include <wx/listbox.h>
+#include <wx/panel.h>
 #include <wx/simplebook.h>
+#include <wx/sizer.h>
 #include <wx/statline.h>
+#include <wx/stattext.h>
+#include <wx/textctrl.h>
 
 #include "dialog_symbol_merge_conflict.h"
 #include "dialog_symbol_lib_merge.h"

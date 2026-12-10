@@ -33,6 +33,7 @@
 
 class SYMBOL_EDIT_FRAME;
 class SYMBOL_PREVIEW_WIDGET;
+class wxButton;
 class wxListCtrl;
 class wxListEvent;
 class wxStaticText;

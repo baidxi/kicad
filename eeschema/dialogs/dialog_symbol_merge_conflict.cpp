@@ -27,7 +27,9 @@
 #include <symbol_edit_frame.h>
 #include <widgets/symbol_preview_widget.h>
 
+#include <wx/button.h>
 #include <wx/listctrl.h>
+#include <wx/sizer.h>
 #include <wx/statline.h>
 #include <wx/stattext.h>
 
