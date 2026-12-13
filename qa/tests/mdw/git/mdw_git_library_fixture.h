@@ -93,12 +93,12 @@ struct MDW_GIT_LIBRARIAN
         BOOST_REQUIRE_EQUAL( git_repository_open( &repo, Copy().string().c_str() ), GIT_OK );
         KIGIT::GitRepositoryPtr repoPtr( repo );
 
-        git_config* config = nullptr;
-        BOOST_REQUIRE_EQUAL( git_repository_config( &config, repo ), GIT_OK );
-        KIGIT::GitConfigPtr configPtr( config );
+        git_config* gitConfig = nullptr;
+        BOOST_REQUIRE_EQUAL( git_repository_config( &gitConfig, repo ), GIT_OK );
+        KIGIT::GitConfigPtr configPtr( gitConfig );
 
-        BOOST_REQUIRE_EQUAL( git_config_set_string( config, "user.name", aName.c_str() ), GIT_OK );
-        BOOST_REQUIRE_EQUAL( git_config_set_string( config, "user.email", ( aName + "@example.com" ).c_str() ),
+        BOOST_REQUIRE_EQUAL( git_config_set_string( gitConfig, "user.name", aName.c_str() ), GIT_OK );
+        BOOST_REQUIRE_EQUAL( git_config_set_string( gitConfig, "user.email", ( aName + "@example.com" ).c_str() ),
                              GIT_OK );
     }
 };
@@ -246,7 +246,7 @@ private:
         library.locator = config.locator;
 
         auto supervisor = std::make_unique<MDW_BACKEND_SUPERVISOR>( manifest, library );
-        BOOST_REQUIRE( supervisor->Launch( 8000 ) );
+        BOOST_REQUIRE( supervisor->Launch( 8000 ).IsOk() );
 
         aLibrarian.backend = supervisor->Backend();
         BOOST_REQUIRE( aLibrarian.backend );

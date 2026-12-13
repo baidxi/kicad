@@ -165,7 +165,8 @@ MDW_LIBRARY_SOURCE_CONFIG DIALOG_LIBRARY_SOURCE_SETUP::collectSource() const
     if( sel >= 0 && sel < static_cast<int>( m_backendIds.size() ) )
         source.backend_id = m_backendIds[sel];
 
-    source.locator = m_locatorCtrl->GetValue().Strip( wxString::both );
+    // Tested as it will be stored, so a connection test never passes on a token that setup drops
+    source.locator = MDW_LIBRARY_SOURCES::StripCredentials( m_locatorCtrl->GetValue().Strip( wxString::both ) );
     source.name = m_nameCtrl->GetValue().Strip( wxString::both );
     source.prefix = m_prefixCtrl->GetValue();
     source.account = m_usernameCtrl->GetValue().Strip( wxString::both );
@@ -649,15 +650,28 @@ void reportConflicts( wxWindow* aParent, const MDW_ROWS_REGISTERED& aRegistered,
 
 void SetWrappedStatus( wxWindow* aDialog, wxStaticText* aStatus, const wxString& aText )
 {
-    // An empty status is hidden, so it leaves no blank line in the dialog
-    aStatus->Show( !aText.IsEmpty() );
+    constexpr int MAX_STATUS_LINES = 6;
 
-    // Measure before SetLabel, which resizes the text to fit an unwrapped label
+    const wxString text = MdwDisplayText( aText );
+
+    // An empty status is hidden, so it leaves no blank line in the dialog
+    aStatus->Show( !text.IsEmpty() );
+
+    if( text.IsEmpty() )
+        aStatus->UnsetToolTip();
+    else
+        aStatus->SetToolTip( text );
+
+    // Measure before SetLabelText, which resizes the text to fit an unwrapped label
     aDialog->Layout();
     int width = std::max( aStatus->GetSize().x, aDialog->FromDIP( 200 ) );
 
-    aStatus->SetLabel( aText );
-    aStatus->Wrap( width );
+    wxString wrapped = KIUI::WrapText( aStatus, text, width );
+
+    if( wrapped.Freq( '\n' ) + 1 > MAX_STATUS_LINES )
+        wrapped = wrapped.BeforeFirst( '\n' ) + wxS( "\n\u2026\n" ) + wrapped.AfterLast( '\n' );
+
+    aStatus->SetLabelText( wrapped );
     aDialog->Layout();
 
     wxSize best = aDialog->GetBestSize();

@@ -104,12 +104,17 @@ void PCB_EDIT_FRAME::ExecuteRemoteCommand( const char* cmdline )
     char*       text;
     int         netcode = -1;
     bool        multiHighlight = false;
+    wxString    chain;
     BOARD*      pcb = GetBoard();
 
     CROSS_PROBING_SETTINGS& crossProbingSettings = GetPcbNewSettings()->m_CrossProbing;
 
-    KIGFX::VIEW*            view = m_toolManager->GetView();
+    KIGFX::PCB_VIEW*        view = GetCanvas()->GetView();
     KIGFX::RENDER_SETTINGS* renderSettings = view->GetPainter()->GetSettings();
+    auto*                   pcbRender = dynamic_cast<KIGFX::PCB_RENDER_SETTINGS*>( renderSettings );
+    const bool              wasEnabled = renderSettings->IsHighlightEnabled();
+    const std::set<int>     wasNetcodes = renderSettings->GetHighlightNetCodes();
+    const wxString          wasChain = pcbRender ? pcbRender->GetHighlightedNetChain() : wxString();
 
     strncpy( line, cmdline, sizeof(line) - 1 );
     line[sizeof(line) - 1] = 0;
@@ -137,19 +142,15 @@ void PCB_EDIT_FRAME::ExecuteRemoteCommand( const char* cmdline )
     }
     else if( strcmp( idcmd, "$CLEAR" ) == 0 )
     {
-        auto* pcbRender = dynamic_cast<KIGFX::PCB_RENDER_SETTINGS*>( renderSettings );
-
-        bool hadHighlight = renderSettings->IsHighlightEnabled();
-        bool hadChain = pcbRender && !pcbRender->GetHighlightedNetChain().IsEmpty();
-
-        if( hadHighlight )
-            renderSettings->SetHighlight( false );
-
-        if( hadChain )
+        if( pcbRender )
             pcbRender->SetHighlightedNetChain( wxString() );
 
-        if( hadHighlight || hadChain )
-            view->UpdateAllLayersColor();
+        // The chain colour shows only on highlighted nets, so it leaves with them
+        if( wasEnabled )
+        {
+            renderSettings->SetHighlight( false );
+            view->UpdateNetHighlightColors( wasEnabled, wasNetcodes );
+        }
 
         if( pcb->IsHighLightNetON() )
         {
@@ -200,9 +201,7 @@ void PCB_EDIT_FRAME::ExecuteRemoteCommand( const char* cmdline )
                     }
                 }
 
-                if( auto* pcbRender = dynamic_cast<KIGFX::PCB_RENDER_SETTINGS*>( renderSettings ) )
-                    pcbRender->SetHighlightedNetChain( chainName );
-
+                chain = chainName;
                 netcode = -1;
             }
         }
@@ -300,7 +299,14 @@ void PCB_EDIT_FRAME::ExecuteRemoteCommand( const char* cmdline )
         FocusOnLocation( bbox.Centre() );
     }
 
-    view->UpdateAllLayersColor();
+    if( pcbRender )
+        pcbRender->SetHighlightedNetChain( chain, renderSettings->GetHighlightNetCodes() );
+
+    // A chain colour can sit on nets the highlight change leaves alone
+    if( chain != wasChain )
+        view->UpdateAllLayersColor();
+    else
+        view->UpdateNetHighlightColors( wasEnabled, wasNetcodes );
 
     // Ensure the display is refreshed, because in some installs the refresh is done only
     // when the gal canvas has the focus, and that is not the case when crossprobing from
@@ -312,29 +318,30 @@ void PCB_EDIT_FRAME::ExecuteRemoteCommand( const char* cmdline )
 void PCB_EDIT_FRAME::HandleRemoteNetHighlight( const std::vector<wxString>& aNetNames )
 {
     NETINFO_ITEM* netinfo;
-    int    netcode = -1;
-    bool   multiHighlight = false;
-    BOARD* pcb = GetBoard();
+    int           netcode = -1;
+    bool          multiHighlight = false;
+    wxString      chain;
+    BOARD*        pcb = GetBoard();
 
     CROSS_PROBING_SETTINGS& crossProbingSettings = GetPcbNewSettings()->m_CrossProbing;
-    KIGFX::VIEW*            view = m_toolManager->GetView();
+    KIGFX::PCB_VIEW*        view = GetCanvas()->GetView();
     KIGFX::RENDER_SETTINGS* renderSettings = view->GetPainter()->GetSettings();
+    auto*                   pcbRender = dynamic_cast<KIGFX::PCB_RENDER_SETTINGS*>( renderSettings );
+    const bool              wasEnabled = renderSettings->IsHighlightEnabled();
+    const std::set<int>     wasNetcodes = renderSettings->GetHighlightNetCodes();
+    const wxString          wasChain = pcbRender ? pcbRender->GetHighlightedNetChain() : wxString();
 
     if( aNetNames.empty() || ( aNetNames.size() == 1 && aNetNames[0].empty() ) )
     {
-        auto* pcbRender = dynamic_cast<KIGFX::PCB_RENDER_SETTINGS*>( renderSettings );
-
-        bool hadHighlight = renderSettings->IsHighlightEnabled();
-        bool hadChain = pcbRender && !pcbRender->GetHighlightedNetChain().IsEmpty();
-
-        if( hadHighlight )
-            renderSettings->SetHighlight( false );
-
-        if( hadChain )
+        if( pcbRender )
             pcbRender->SetHighlightedNetChain( wxString() );
 
-        if( hadHighlight || hadChain )
-            view->UpdateAllLayersColor();
+        // The chain colour shows only on highlighted nets, so it leaves with them
+        if( wasEnabled )
+        {
+            renderSettings->SetHighlight( false );
+            view->UpdateNetHighlightColors( wasEnabled, wasNetcodes );
+        }
 
         if( pcb->IsHighLightNetON() )
         {
@@ -377,9 +384,7 @@ void PCB_EDIT_FRAME::HandleRemoteNetHighlight( const std::vector<wxString>& aNet
                 }
             }
 
-            if( auto* pcbRender = dynamic_cast<KIGFX::PCB_RENDER_SETTINGS*>( renderSettings ) )
-                pcbRender->SetHighlightedNetChain( chainName );
-
+            chain = chainName;
             netcode = -1;
         }
     }
@@ -468,7 +473,14 @@ void PCB_EDIT_FRAME::HandleRemoteNetHighlight( const std::vector<wxString>& aNet
         FocusOnLocation( bbox.Centre() );
     }
 
-    view->UpdateAllLayersColor();
+    if( pcbRender )
+        pcbRender->SetHighlightedNetChain( chain, renderSettings->GetHighlightNetCodes() );
+
+    // A chain colour can sit on nets the highlight change leaves alone
+    if( chain != wasChain )
+        view->UpdateAllLayersColor();
+    else
+        view->UpdateNetHighlightColors( wasEnabled, wasNetcodes );
 
     // Ensure the display is refreshed, because in some installs the refresh is done only
     // when the gal canvas has the focus, and that is not the case when crossprobing from

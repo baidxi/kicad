@@ -77,6 +77,8 @@ private:
     wxString getSelectedVariant() const;
 
 private:
+    bool resolveTextVar( wxString* aToken ) const;
+
     PCB_EDIT_FRAME*     m_editFrame;
     JOB_EXPORT_PCB_POS* m_job;
     wxString            m_outputDirectory;

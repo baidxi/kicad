@@ -156,7 +156,7 @@ DIALOG_PLOT::DIALOG_PLOT( PCB_EDIT_FRAME* aEditFrame, wxWindow* aParent, JOB_EXP
                     std::function<bool( wxString* )> textResolver =
                             [&]( wxString* token ) -> bool
                             {
-                                return m_editFrame->GetBoard()->ResolveTextVar( token, 0 );
+                                return resolveTextVar( token );
                             };
 
                     return ExpandPathVariables( aRawPath, &Prj(), &textResolver );
@@ -806,6 +806,13 @@ void DIALOG_PLOT::reInitDialog()
 }
 
 
+bool DIALOG_PLOT::resolveTextVar( wxString* aToken ) const
+{
+    // The output path must follow the variant chosen here, not the one active in the editor
+    return m_editFrame->GetBoard()->ResolveTextVar( aToken, getSelectedVariant(), 0 );
+}
+
+
 wxString DIALOG_PLOT::getSelectedVariant() const
 {
     wxString variant;
@@ -1036,8 +1043,13 @@ void DIALOG_PLOT::CreateDrillFile( wxCommandEvent& event )
     // Be sure drill file use the same settings (axis option, plot directory) as plot files:
     applyPlotSettings();
 
-    DIALOG_GENDRILL dlg( m_editFrame, this );
-    dlg.ShowModal();
+    // The drill dialog resolves its output path from the board, so it must see the variant chosen here
+    {
+        SCOPED_BOARD_VARIANT variantScope( *m_editFrame->GetBoard(), getSelectedVariant() );
+
+        DIALOG_GENDRILL dlg( m_editFrame, this );
+        dlg.ShowModal();
+    }
 
     // a few plot settings can be modified: take them in account
     m_plotOpts = m_editFrame->GetPlotSettings();
@@ -1468,7 +1480,7 @@ void DIALOG_PLOT::Plot( wxCommandEvent& event )
                 [&]( wxString* token ) -> bool
                 {
                     // Handles board->GetTitleBlock() *and* board->GetProject()
-                    return m_editFrame->GetBoard()->ResolveTextVar( token, 0 );
+                    return resolveTextVar( token );
                 };
 
         wxString path = ExpandPathVariables( m_plotOpts.GetOutputDirectory(), board->GetProject(), &textResolver );
@@ -1527,8 +1539,7 @@ void DIALOG_PLOT::Plot( wxCommandEvent& event )
         // Save the current plot options in the board
         m_editFrame->SetPlotSettings( m_plotOpts );
 
-        wxString oldVariant = board->GetCurrentVariant();
-        board->SetCurrentVariant( getSelectedVariant() );
+        SCOPED_BOARD_VARIANT variantScope( *board, getSelectedVariant() );
 
         PCB_PLOTTER pcbPlotter( m_editFrame->GetBoard(), &reporter, m_plotOpts );
 
@@ -1590,8 +1601,6 @@ void DIALOG_PLOT::Plot( wxCommandEvent& event )
 
         pcbPlotter.Plot( outputDir.GetPath(), layersToPlot, commonLayers, m_plotOpts.GetUseGerberProtelExtensions(),
                          plotAllLayersToOneFile, forceAllLayersToOnePage );
-
-        board->SetCurrentVariant( oldVariant );
     }
 }
 

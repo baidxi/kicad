@@ -192,12 +192,14 @@ set( QA_COMMON_SRCS
     test_mdw_item_locator.cpp
     test_mdw_listed_facts.cpp
     test_mdw_paged_read.cpp
+    test_mdw_part_link.cpp
     test_mdw_part_actions.cpp
     test_mdw_part_description.cpp
     test_mdw_release_prompt.cpp
     test_mdw_release_readiness.cpp
     test_mdw_revision_labels.cpp
     test_mdw_serial_worker.cpp
+    test_mdw_state_stores.cpp
     test_mdw_run_until_stopped.cpp
     test_workspace_item_files.cpp
     test_workspace_detail.cpp
@@ -205,6 +207,7 @@ set( QA_COMMON_SRCS
     test_throttle.cpp
     view/test_zoom_controller.cpp
     view/test_view_null_safety.cpp
+    view/test_gal_modern_draw_order.cpp
     widgets/test_file_checklist_ctrl.cpp
 
     test_netclass.cpp

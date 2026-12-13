@@ -3265,17 +3265,7 @@ void APPEARANCE_CONTROLS::OnColorSwatchChanged( wxCommandEvent& aEvent )
 
     m_frame->GetCanvas()->UpdateColors();
 
-    KIGFX::VIEW* view = m_frame->GetCanvas()->GetView();
-    view->UpdateLayerColor( layer );
-    view->UpdateLayerColor( GetNetnameLayer( layer ) );
-
-    if( IsCopperLayer( layer ) )
-    {
-        view->UpdateLayerColor( ZONE_LAYER_FOR( layer ) );
-        view->UpdateLayerColor( VIA_COPPER_LAYER_FOR( layer ) );
-        view->UpdateLayerColor( PAD_COPPER_LAYER_FOR( layer ) );
-        view->UpdateLayerColor( CLEARANCE_LAYER_FOR( layer ) );
-    }
+    m_frame->GetCanvas()->GetView()->UpdateBoardLayerColor( layer );
 
     // Update the bitmap of the layer box
     if( m_frame->IsType( FRAME_PCB_EDITOR ) )
@@ -3594,6 +3584,9 @@ void APPEARANCE_CONTROLS::onNetclassContextMenu( wxCommandEvent& aEvent )
         {
             if( !m_contextMenuNetclass.IsEmpty() )
             {
+                const bool          wasEnabled = rs->IsHighlightEnabled();
+                const std::set<int> wasNetcodes = rs->GetHighlightNetCodes();
+
                 board->ResetNetHighLight();
                 rs->SetHighlight( false );
 
@@ -3606,7 +3599,7 @@ void APPEARANCE_CONTROLS::onNetclassContextMenu( wxCommandEvent& aEvent )
                             rs->SetHighlight( true, code, true );
                         } );
 
-                view->UpdateAllLayersColor();
+                m_frame->GetCanvas()->GetView()->UpdateNetHighlightColors( wasEnabled, wasNetcodes );
                 board->HighLightON();
             }
 
