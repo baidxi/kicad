@@ -272,7 +272,12 @@ jobs:
       - name: Install dependencies
         run: |
           set -euo pipefail
-          sudo apt-get update
+          # Drop the runner-preinstalled Microsoft APT repo (unused by KiCad):
+          # packages.microsoft.com intermittently answers 403 Forbidden from
+          # AWS-hosted runners and aborts apt-get update with exit code 100.
+          ( sudo grep -rl 'packages\.microsoft\.com' /etc/apt/sources.list.d/ 2>/dev/null || true ) \
+            | xargs -r sudo rm -f
+          sudo apt-get -o Acquire::Retries=5 update
           # wxWidgets 3.2 was the 24.04 name; 26.04 may ship 3.3.  Try in order.
           sudo apt-get install -y --no-install-recommends \
             libwxgtk3.2-dev libwxgtk-webview3.2-dev \
@@ -477,7 +482,12 @@ jobs:
           # (packages3D alone is ~2 GB) plus the squashfs-compressed image
           # need more headroom than the default preinstalled toolchains leave.
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc 2>/dev/null || true
-          sudo apt-get update
+          # Drop the runner-preinstalled Microsoft APT repo (unused by KiCad):
+          # packages.microsoft.com intermittently answers 403 Forbidden from
+          # AWS-hosted runners and aborts apt-get update with exit code 100.
+          ( sudo grep -rl 'packages\.microsoft\.com' /etc/apt/sources.list.d/ 2>/dev/null || true ) \
+            | xargs -r sudo rm -f
+          sudo apt-get -o Acquire::Retries=5 update
           # wxWidgets 3.2 was the 24.04 name; 26.04 may ship 3.3.  Try in order.
           sudo apt-get install -y --no-install-recommends \
             libwxgtk3.2-dev libwxgtk-webview3.2-dev \

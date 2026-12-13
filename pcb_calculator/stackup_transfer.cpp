@@ -21,7 +21,6 @@
 
 #include <utility>
 
-#include <nlohmann/json.hpp>
 #include <wx/intl.h>
 
 // The messages are JSON objects shared with the PCB editor (see

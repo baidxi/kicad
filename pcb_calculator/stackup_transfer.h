@@ -23,7 +23,7 @@
 #include <optional>
 #include <string>
 
-#include <nlohmann/json.hpp>
+#include <json_common.h>
 
 #include <stackup_impedance.h>
 

@@ -29,7 +29,7 @@
 #include <netclass.h>
 #include <pcb_calculator_bridge.h>
 
-#include <nlohmann/json.hpp>
+#include <json_common.h>
 
 namespace
 {

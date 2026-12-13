@@ -1569,7 +1569,6 @@ void DIALOG_PLOT::Plot( wxCommandEvent& event )
             if( !SplitBoardOutlines( board, boardSplit ) )
             {
                 DisplayError( this, boardSplit.m_error );
-                board->SetCurrentVariant( oldVariant );
                 return;
             }
 
@@ -1590,7 +1589,6 @@ void DIALOG_PLOT::Plot( wxCommandEvent& event )
                     DisplayError( this, _( "The board cannot be split because some items span "
                                            "multiple outlines or sit outside all of them:\n" )
                                           + checkErrors );
-                    board->SetCurrentVariant( oldVariant );
                     return;
                 }
             }
