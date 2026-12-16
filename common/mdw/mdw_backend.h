@@ -39,8 +39,8 @@
 #include <mdw/client/mdw_capabilities.h>
 #include <mdw/client/mdw_types.h>
 
-#include <api/mdw/backend_base.pb.h>
-#include <api/mdw/mdw_envelope.pb.h>
+#include <kicad/mdw/backend_base.pb.h>
+#include <kicad/mdw/mdw_envelope.pb.h>
 
 #include <atomic>
 #include <chrono>
@@ -69,7 +69,7 @@ enum class MDW_TRANSPORT_STATUS
 struct MDW_TRANSPORT_RESULT
 {
     MDW_TRANSPORT_STATUS    status = MDW_TRANSPORT_STATUS::BACKEND_LOST;
-    kiapi::mdw::MdwResponse response;  ///< Valid when status is OK
+    kicad::mdw::MdwResponse response;  ///< Valid when status is OK
 };
 
 
@@ -103,10 +103,11 @@ public:
     /**
      * Perform the Hello handshake and fetch the schema. aHello carries the workspace binding;
      * the protocol version is filled here. Blocking; run it on a worker thread at spawn time.
-     * Returns the backend's own error when it refused, else the timeout or transport failure.
+     * Returns the backend's own error when it refused, else the timeout or transport failure,
+     * and fails PROTOCOL when the backend speaks a protocol this client cannot.
      * aAnswered, when given, tells whether the backend replied on its channel at all.
      */
-    MDW_RESULT Handshake( kiapi::mdw::Hello aHello, int aTimeoutMs, bool* aAnswered = nullptr );
+    MDW_RESULT Handshake( kicad::mdw::Hello aHello, int aTimeoutMs, bool* aAnswered = nullptr );
 
     const MDW_BACKEND_INFO& Info() const { return m_info; }
 
@@ -137,7 +138,7 @@ public:
     template <typename Req, typename Resp>
     CALL Call( const Req& aRequest, int aTimeoutMs, std::function<void( const MDW_RESULT&, const Resp& )> aOnComplete )
     {
-        kiapi::mdw::MdwRequest envelope;
+        kicad::mdw::MdwRequest envelope;
 
         if( !makeEnvelope( aRequest, envelope ) || tooLarge( envelope ) )
         {
@@ -184,7 +185,7 @@ public:
         if( aAnswered )
             *aAnswered = false;
 
-        kiapi::mdw::MdwRequest envelope;
+        kicad::mdw::MdwRequest envelope;
 
         if( !makeEnvelope( aRequest, envelope ) || tooLarge( envelope ) )
             return MDW_RESULT::Fail( MDW_ERROR_CODE::INVALID_PARAMETER );
@@ -215,6 +216,16 @@ public:
      */
     void SetOutcomeHook( MDW_OUTCOME_HOOK aHook ) { m_onOutcome = std::move( aHook ); }
 
+    /**
+     * What the backend's manifest says about the server its binding signs in to: the scheme a locator's server is
+     * reached by, and whether it is bound to a project's own repository. Handshake reads them. Set before Start().
+     */
+    void SetBoundServer( const wxString& aServerScheme, bool aBindsProjectRepository )
+    {
+        m_serverScheme = aServerScheme;
+        m_bindsProjectRepository = aBindsProjectRepository;
+    }
+
     /// Number a call about to be sent. One counter serves every backend, so a respawn never restarts it
     static MDW_SEND_ORDER NextSendOrder();
 
@@ -235,23 +246,23 @@ private:
      * aSent, when given, receives the send order as the request goes out, numbered under the send lock so one
      * backend's orders follow the order its sends leave in. It is untouched when nothing is sent.
      */
-    std::uint64_t send( const kiapi::mdw::MdwRequest& aEnvelope, int aTimeoutMs,
+    std::uint64_t send( const kicad::mdw::MdwRequest& aEnvelope, int aTimeoutMs,
                         std::function<void( const MDW_TRANSPORT_RESULT& )> aOnReply, MDW_SEND_ORDER* aSent = nullptr );
 
     /// Blocking send(), with aSent numbered the same way
-    MDW_TRANSPORT_RESULT sendSync( const kiapi::mdw::MdwRequest& aEnvelope, int aTimeoutMs,
+    MDW_TRANSPORT_RESULT sendSync( const kicad::mdw::MdwRequest& aEnvelope, int aTimeoutMs,
                                    MDW_SEND_ORDER* aSent = nullptr );
 
     /// Ask the backend to stop serving aRequestId, not waiting for its answer. Safe on the transport's thread
     void cancelServing( const std::string& aRequestId );
 
-    void commitCapabilities( const kiapi::workspace::Capabilities& aCapabilities );
+    void commitCapabilities( const kicad::mdw::Capabilities& aCapabilities );
 
     /// False when aPayload cannot be packed
-    bool makeEnvelope( const google::protobuf::Message& aPayload, kiapi::mdw::MdwRequest& aEnvelope );
+    bool makeEnvelope( const google::protobuf::Message& aPayload, kicad::mdw::MdwRequest& aEnvelope );
 
     /// True when the backend's receive limit would drop the envelope unread
-    static bool tooLarge( const kiapi::mdw::MdwRequest& aEnvelope );
+    static bool tooLarge( const kicad::mdw::MdwRequest& aEnvelope );
 
     static void reportOutcome( const MDW_OUTCOME_HOOK& aHook, const MDW_TRANSPORT_RESULT& aResult,
                                const MDW_RESULT& aOutcome, MDW_SEND_ORDER aSent )
@@ -274,7 +285,7 @@ private:
         if( aCode == MDW_ERROR_CODE::SUCCESS )
             return MDW_RESULT::Ok();
 
-        const kiapi::workspace::WorkspaceError& error = aResult.response.error();
+        const kicad::mdw::WorkspaceError& error = aResult.response.error();
 
         // The text of a reply without the token is not the backend's
         if( fromChannel( aResult, aChannelToken ) && MdwFromProto( error.code() ) == aCode )
@@ -316,6 +327,8 @@ private:
     wxString                              m_channelToken;
     MDW_BACKEND_INFO                      m_info;
     std::optional<MDW_AUTH_CHALLENGE>     m_authChallenge;
+    wxString                              m_serverScheme;
+    bool                                  m_bindsProjectRepository = false;
     std::mutex                            m_refreshMutex;    ///< Commits refreshes in the order they read
     mutable std::mutex                    m_descriptorMutex; ///< Guards m_capabilities
     MDW_CAPABILITIES                      m_capabilities;

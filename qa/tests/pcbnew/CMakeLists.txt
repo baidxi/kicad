@@ -102,6 +102,7 @@ set( QA_PCBNEW_SRCS
     test_issue25521.cpp
     test_issue25621_via_flashing_contact_layer.cpp
     test_issue25650_collinear_arc.cpp
+    test_issue26015.cpp
     test_fp_lib_load_save.cpp
     test_io_mgr.cpp
     test_ellipse_roundtrip.cpp
@@ -182,6 +183,7 @@ set( QA_PCBNEW_SRCS
     test_pns_tuning_path_through_pad.cpp
     test_pns_diff_pair_tuning_width.cpp
     test_pns_via_layer_span.cpp
+    test_pns_rule_sizes.cpp
     test_variant.cpp
     test_text_variable_resolution.cpp
     test_zone.cpp
@@ -275,6 +277,7 @@ set( QA_PCBNEW_SRCS
     drc/test_drc_creepage_issue24885.cpp
     drc/test_drc_creepage_issue25439.cpp
     drc/test_drc_creepage_issue25821.cpp
+    drc/test_drc_creepage_issue25458.cpp
     drc/test_drc_creepage_circle_prune.cpp
     drc/test_creepage_engine_parity.cpp
     drc/test_creepage_engine_incremental.cpp
@@ -332,6 +335,7 @@ set( QA_PCBNEW_SRCS
     pcb_io/allegro/allegro_test_utils.cpp
     pcb_io/allegro/test_allegro_boards.cpp
     pcb_io/allegro/test_allegro_drill_spans.cpp
+    pcb_io/allegro/test_allegro_footprints.cpp
     pcb_io/allegro/test_allegro_import.cpp
     pcb_io/allegro/test_block_additional.cpp
 
@@ -360,6 +364,7 @@ set( QA_PCBNEW_SRCS
     constraints/test_constraint_ownership.cpp
     constraints/test_constraint_commit.cpp
     constraints/test_constraint_exclusions.cpp
+    constraints/test_constraint_mirror.cpp
     constraints/test_constraint_adapter.cpp
     constraints/test_constraint_serialization.cpp
     constraints/test_constraint_drag.cpp
@@ -530,7 +535,12 @@ set( PCBNEW_ZONE_TESTS
 
 # Allegro importer tests (~31s)
 set( PCBNEW_ALLEGRO_TESTS
-    "AllegroBlocks:AllegroBoards:AllegroImport:AllegroComprehensive:AllegroDrillSpans" )
+    "AllegroBlocks\
+:AllegroBoards\
+:AllegroImport\
+:AllegroComprehensive\
+:AllegroDrillSpans\
+:AllegroFootprints" )
 
 # Creepage DRC tests (~16s, heavily multi-threaded internally)
 set( PCBNEW_CREEPAGE_TESTS
@@ -627,6 +637,7 @@ set( PCBNEW_EXCLUDED_FROM_OTHER
 :!AllegroImport\
 :!AllegroComprehensive\
 :!AllegroDrillSpans\
+:!AllegroFootprints\
 :!CreepageHVvsGND\
 :!CreepageAroundSlotIssue20480\
 :!CreepagePerformanceIssue21482\

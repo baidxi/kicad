@@ -43,17 +43,17 @@
 
 syntax = "proto3";
 
-package kiapi.mdw;
+package kicad.mdw;
 
-import "mdw/backend_base.proto";
-import "workspace/workspace_types.proto";
+import "kicad/mdw/backend_base.proto";
+import "kicad/mdw/mdw_envelope.proto";
+import "kicad/mdw/types.proto";
 
 enum SharedLibType
 {
   SLT_UNKNOWN   = 0;
   SLT_SYMBOL    = 1;
   SLT_FOOTPRINT = 2;
-  SLT_MODEL_3D  = 3;
 }
 
 message Snapshot
@@ -71,17 +71,11 @@ message SharedLibrary
   string        relative_path = 4; // Under local_root, as "Passives.kicad_sym" or "footprints/Conn.pretty"
 }
 
-message ListSharedLibrariesRequest {}
-
-message ListSharedLibrariesReply
-{
-  repeated SharedLibrary libraries = 1;
-  Snapshot               latest    = 2;
-}
-
 // Write every library at a snapshot into local_root. pin is a Snapshot token; empty means the latest
 message MaterializeSharedLibrariesRequest
 {
+  option (capability_group) = CG_SHARED_LIBRARIES;
+
   string local_root     = 1;
   string pin            = 2; // A Snapshot token
   string idempotency_id = 3;
@@ -96,7 +90,7 @@ message MaterializeSharedLibrariesReply
 
 message MemberChange
 {
-  kiapi.workspace.ItemRef member             = 1;
+  kicad.mdw.ItemRef member             = 1;
   ChangeType              change             = 2;
   string                  old_revision_label = 3;
   string                  new_revision_label = 4;
@@ -113,8 +107,8 @@ message MemberChange
  */
 message UpdateConflict
 {
-  kiapi.workspace.ItemRef      item               = 1;
-  kiapi.workspace.DocumentKind kind               = 2;
+  kicad.mdw.ItemRef      item               = 1;
+  kicad.mdw.DocumentKind kind               = 2;
   string                       base_revision_id   = 3;
   string                       theirs_revision_id = 4;
   string                       relative_path      = 5; // The member's file under local_root
@@ -129,9 +123,11 @@ message UpdateConflict
  * writes it, under a header of its file's format version, and every other
  * member of its file is left untouched. With whole_file_of set, merged is
  * instead the member's whole symbol file, holding every other symbol the file
- * holds here, and replaces that file as it is; whole_file_of is the git blob id
- * of the file's bytes the answer was made from, and a file that no longer holds
- * them counts as a moved ours. A merged that is empty, or a
+ * holds here, and replaces that file as it is; whole_file_of is the file digest
+ * of the bytes the answer was made from, and a file that no longer holds them
+ * counts as a moved ours. A file digest is "sha256:" followed by the lowercase
+ * hex SHA-256 of the file's bytes; a digest naming any other algorithm never
+ * matches. A merged that is empty, or a
  * symbol file without the member, removes it. ours_token echoes the
  * conflict's, and is empty in a keep answer no conflict asked for, which is
  * never refused; a merged answer whose ours or theirs has moved since is never
@@ -157,6 +153,8 @@ message ConflictResolution
  */
 message UpdateSharedLibrariesRequest
 {
+  option (capability_group) = CG_SHARED_LIBRARIES;
+
   string                      local_root     = 1;
   repeated ConflictResolution resolutions    = 2;
   string                      idempotency_id = 3;
@@ -176,11 +174,11 @@ message LibraryMember
   string                         member_id      = 1;
   string                         library_id     = 2;
   string                         name           = 3; // The item name inside the library, as in a LIB_ID
-  kiapi.workspace.MemberKind     kind           = 4;
+  kicad.mdw.MemberKind     kind           = 4;
   string                         path_hint      = 5;
   string                         revision_id    = 6; // Latest release at the snapshot; empty when never released
   string                         revision_label = 7;
-  kiapi.workspace.LifecycleState state          = 8;
+  kicad.mdw.LifecycleState state          = 8;
   string                         version        = 9;  // The member's content at the snapshot, compared, never shown
   string                         release_digest = 10; // The content_digest revision_id was released with
   repeated MemberRelease         releases       = 11; // Every release at the snapshot, oldest first
@@ -192,13 +190,15 @@ message MemberRelease
   string                         revision_id    = 1;
   string                         label          = 2;
   string                         content_digest = 3; // Empty when no placed part may match it
-  kiapi.workspace.LifecycleState state          = 4;
+  kicad.mdw.LifecycleState state          = 4;
   bool                           published      = 5; // The shared store holds it
 }
 
 // Membership and revisions at snapshot, a Snapshot token; empty means the latest
 message ListMembersRequest
 {
+  option (capability_group) = CG_SHARED_LIBRARIES;
+
   string      library_id = 1;
   PageRequest page       = 2;
   string      snapshot   = 3;
@@ -219,17 +219,18 @@ message MemberResult
   string                         library_id = 1;
   string                         name       = 2;
   string                         item_id    = 3;
-  kiapi.workspace.ChangeOutcome  outcome    = 4;
-  kiapi.workspace.Revision       revision   = 5; // CO_APPLIED
-  kiapi.workspace.PendingChange  pending    = 6; // CO_PENDING
-  kiapi.workspace.WorkspaceError error      = 7;
+  kicad.mdw.ChangeOutcome  outcome    = 4;
+  kicad.mdw.Revision       revision   = 5; // CO_APPLIED
+  kicad.mdw.PendingChange  pending    = 6; // CO_PENDING
+  kicad.mdw.WorkspaceError error      = 7;
 }
 
 /*
  * Check in the local changes under local_root, which is the binding's
  * local_root or a copy Materialize or Update wrote. Any other directory fails
- * with WE_INVALID_PARAMETER and checks in nothing. Empty item_ids means every
- * changed member, unless whole_files names files, which are then all it asks for.
+ * with WE_INVALID_PARAMETER and checks in nothing. The request names what it
+ * checks in, through item_ids or whole_files, or sets all_changed for every
+ * changed member; both or neither fails with WE_INVALID_PARAMETER.
  * item_ids may hold provisional ids from ListLocalChanges; an
  * expired one fails in its own MemberResult with WE_ITEM_NOT_FOUND, after any
  * idempotent replay. A new member gets its item here. Each member answers on
@@ -238,16 +239,20 @@ message MemberResult
  */
 message CheckInSharedLibraryRequest
 {
+  option (capability_group) = CG_SHARED_LIBRARIES;
+
   string              local_root     = 1;
   repeated string     item_ids       = 2;
   string              comment        = 3;
   string              idempotency_id = 4;
-  // Files committed as they are on disk, relative to local_root, to the digest of their bytes. Each was only
-  // reformatted, or its real edits are all members in item_ids, whose splice stands if the file is not adopted
+  // Files committed as they are on disk, relative to local_root, to their file digest (see ConflictResolution).
+  // Each was only reformatted, or its real edits are all members in item_ids, whose splice stands if the file is not
+  // adopted
   map<string, string> whole_files    = 5;
   // whole_files only reformat members that stay where they are, as a file format upgrade does, so the commit
   // revises no member and may reformat released ones. The caller vouches for each member, and item_ids is empty
   bool                format_upgrade = 6;
+  bool                all_changed    = 7; // Every changed member; item_ids and whole_files are empty
 }
 
 // A whole file the check-in left out, and a sentence saying why

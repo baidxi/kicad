@@ -63,6 +63,16 @@ public:
 
     bool BuildBoard();
 
+    /**
+     * Build a single footprint from a .dra package symbol drawing.
+     *
+     * The footprint will be built onto the KiCad board managed by this builder,
+     * and the board may be modified as a result.
+     *
+     * @return the footprint, or nullptr if the drawing has no usable content.
+     */
+    std::unique_ptr<FOOTPRINT> BuildFootprint();
+
 private:
     VECTOR2I scale( const VECTOR2I& aVector ) const;
     VECTOR2I scaleSize( const VECTOR2I& aSize ) const;
@@ -169,6 +179,16 @@ private:
     wxString get0x30StringValue( uint32_t a0x30Key ) const;
 
     /**
+     * Get the pin number held by the 0x30 text referenced from an 0x29 PIN block.
+     *
+     * This differs from pads in .brd files, when a pad number in a footprint
+     * comes from an 0x0D PAD block (from m_NameStrId).
+     *
+     * @return the pin number, or an empty string if the text is missing.
+     */
+    wxString getPinNumber( uint32_t a0x30Key ) const;
+
+    /**
      * Build a single line segment
      */
     std::unique_ptr<PCB_SHAPE> buildLineSegment( const BLK_0x15_16_17_SEGMENT& aSegment, const LAYER_INFO& aLayerInfo,
@@ -194,6 +214,14 @@ private:
      */
     void addFootprintText( FOOTPRINT& aFp, GRAPHIC_DEDUP& aGraphics, const BLK_0x30_STR_WRAPPER& aStrWrapper,
                            uint32_t aRefDesFieldKey, uint32_t aValueFieldKey );
+
+    /**
+     * Build the pads of a .dra package symbol.
+     *
+     * @return a list of the 0x30 keys that hold pin numbers, so the text pass
+     *         can leave them out of the footprint graphics.
+     */
+    std::unordered_set<uint32_t> buildPadsFromPins( FOOTPRINT& aFp );
 
     /**
      * Build a rectangular shape from a 0x24 RECT block.
@@ -233,12 +261,37 @@ private:
                                                                 BOARD_ITEM_CONTAINER& aParent );
 
     /**
+     * Get the KiCad shape properties from a 0x1C padstack component.
+     *
+     * @param aComp the component to convert
+     * @param aContext names the padstack and the component within it, for trace output
+     * @return the properties, or null when the component carries no shape KiCad can draw
+     */
+    std::unique_ptr<PADSTACK::COPPER_LAYER_PROPS> propsFromComponent( const PADSTACK_COMPONENT& aComp,
+                                                                      const wxString&           aContext );
+
+    /**
      * Construct "pad" items for a given 0x1C PADSTACK block.
      *
      * @param aBackSide is true when the footprint is flipped to the bottom after its pads are built.
      */
     std::vector<std::unique_ptr<BOARD_ITEM>> buildPadItems( const BLK_0x1C_PADSTACK& aPadstack, FOOTPRINT& aFp,
                                                             const wxString& aPadName, int aNetcode, bool aBackSide );
+
+    /**
+     * Place everything a padstack describes into a footprint.
+     *
+     * A padstack can yield more than one item, so the number added is returned rather than a
+     * single item. The position and orientation are footprint-relative, leaving KiCad to apply
+     * the instance transform once the footprint is placed.
+     *
+     * @param aDedup, when given, drops items coincident with one already in the footprint.
+     * @return the number of items added to @a aFp.
+     */
+    int addPadsFromPadstack( FOOTPRINT& aFp, const BLK_0x1C_PADSTACK& aPadstack, const wxString& aPadName, int aNetCode,
+                             bool aBackSide, const VECTOR2I& aLocalPos, const EDA_ANGLE& aLocalRot,
+                             GRAPHIC_DEDUP* aDedup = nullptr );
+
     std::unique_ptr<FOOTPRINT>               buildFootprint( const BLK_0x2D_FOOTPRINT_INST& aFpInstance );
     std::vector<std::unique_ptr<BOARD_ITEM>> buildTrack( const BLK_0x05_TRACK& aBlock, int aNetcode );
     std::unique_ptr<BOARD_ITEM>              buildVia( const BLK_0x33_VIA& aBlock, int aNetcode );
@@ -313,6 +366,17 @@ private:
      * cross-reference like "@lib.xxx(view):\CONSTRAINT_SET_NAME\".
      */
     wxString resolveConstraintSetNameFromField( uint32_t aFieldKey ) const;
+
+    /**
+     * Process a net assignment block, creating the corresponding board items
+     * and adding them to the board and the newItems container.
+     *
+     * @param aAssign The net assignment block to process.
+     * @param aNetCode The KiCad net code corresponding to the Allegro net.
+     * @param newItems a container for the newly created board items.
+     */
+    void processNetAssignment( const BLK_0x04_NET_ASSIGNMENT& aAssign, int aNetCode,
+                               std::vector<BOARD_ITEM*>& newItems );
 
     void cacheFontDefs();
     void setupLayers();

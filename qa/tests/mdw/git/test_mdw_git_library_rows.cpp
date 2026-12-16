@@ -146,6 +146,14 @@ BOOST_AUTO_TEST_CASE( LocatorDropsEmbeddedCredentials )
 }
 
 
+// A setup that matched a saved source on another server would send its login there
+BOOST_AUTO_TEST_CASE( LocatorsOnOtherServersDiffer )
+{
+    BOOST_CHECK( !MDW_LIBRARY_SOURCES::SameLocator( wxS( "git@a:team@archive/board.git" ),
+                                                    wxS( "git@b:team@archive/board.git" ) ) );
+}
+
+
 // kicad-mdw-git stores the address a copy was cloned from, which a caller bypassing the client may hand it raw
 BOOST_AUTO_TEST_CASE( StoredUrlDropsUserAndSecretQuery )
 {
@@ -193,6 +201,35 @@ BOOST_AUTO_TEST_CASE( UnpinnedRowsUseTeamLibrariesVariable )
         BOOST_CHECK_MESSAGE( row.URI().StartsWith( wxS( "${KICAD_TEAM_LIBRARIES}/acme-library/" ) ), row.URI() );
         BOOST_CHECK_EQUAL( row.Description(), wxS( "acme-library (team library)" ) );
     }
+}
+
+
+// An index that cannot be read says nothing about its copy, so the copy's rows stay
+BOOST_AUTO_TEST_CASE( UnreadableIndexKeepsItsRows )
+{
+    ACME_COPY acme;
+
+    LIBRARY_TABLE         table( false, wxS( "(sym_lib_table (version 7))" ), LIBRARY_TABLE_SCOPE::GLOBAL );
+    std::vector<wxString> conflicts;
+
+    BOOST_REQUIRE( MDW_SETUP::SyncLibraryRows( table, MDW_LIBRARY_TYPE::SYMBOL, { acme.config }, conflicts, {},
+                                               acme.sources ) );
+
+    const size_t   rows = table.Rows().size();
+    const fs::path index = acme.temp.Path() / "copies" / ".kicad" / ( acme.config.name.utf8_string() + ".json" );
+
+    BOOST_REQUIRE( rows > 0 );
+    BOOST_REQUIRE( fs::exists( index ) );
+
+    // Cut short, as a read that fails partway leaves it
+    const std::uintmax_t half = fs::file_size( index ) / 2;
+
+    fs::resize_file( index, half );
+    BOOST_REQUIRE_EQUAL( fs::file_size( index ), half );
+
+    BOOST_CHECK( !MDW_SETUP::SyncLibraryRows( table, MDW_LIBRARY_TYPE::SYMBOL, { acme.config }, conflicts, {},
+                                              acme.sources ) );
+    BOOST_CHECK_EQUAL( table.Rows().size(), rows );
 }
 
 

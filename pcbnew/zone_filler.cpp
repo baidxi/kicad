@@ -122,8 +122,43 @@ public:
         }
 
         if( tail )
+        {
             tail->updateList();
+
+            // updateList() can unlink the first vertex but never the tail it runs on
+            m_first = tail->next;
+
+            // Each outline is one run of the shared ring, so its ends are where the user data changes
+            m_outlineEnds.resize( aPolys.OutlineCount() );
+
+            VERTEX* p = tail;
+
+            do
+            {
+                std::pair<VERTEX*, VERTEX*>& ends = m_outlineEnds[(intptr_t) p->GetUserData()];
+
+                if( p->prev->GetUserData() != p->GetUserData() )
+                    ends.first = p;
+
+                if( p->next->GetUserData() != p->GetUserData() )
+                    ends.second = p;
+
+                p = p->next;
+            } while( p != tail );
+        }
+
         m_dist = aDist;
+    }
+
+    // isEar( true ) without walking the other outlines of the ring to find this one's neighbours
+    bool isOutlineEar( const VERTEX* aPt ) const
+    {
+        void*       outline = aPt->GetUserData();
+        const auto& [first, last] = m_outlineEnds[(intptr_t) outline];
+        const VERTEX* prev = aPt->prev->GetUserData() == outline ? aPt->prev : last;
+        const VERTEX* next = aPt->next->GetUserData() == outline ? aPt->next : first;
+
+        return aPt->isEar( prev, next, true );
     }
 
     VERTEX* getPoint( VERTEX* aPt ) const
@@ -156,7 +191,7 @@ public:
             VECTOR2D diff( p->x - aPt->x, p->y - aPt->y );
             SEG::ecoord dist2 = diff.SquaredEuclideanNorm();
 
-            if( dist2 > 0 && dist2 < limit2 && dist2 < min_dist && p->isEar( true ) )
+            if( dist2 > 0 && dist2 < limit2 && dist2 < min_dist && isOutlineEar( p ) )
             {
                 min_dist = dist2;
                 retval = p;
@@ -184,13 +219,13 @@ public:
 
     void FindResults()
     {
-        if( m_vertices.empty() )
+        if( !m_first )
             return;
 
-        VERTEX* p = m_vertices.front().next;
+        VERTEX* p = m_first->next;
         std::set<VERTEX*> visited;
 
-        while( p != &m_vertices.front() )
+        while( p != m_first )
         {
             // Skip points that are concave
             if( !p->isEar() )
@@ -235,9 +270,11 @@ public:
     }
 
 private:
-    std::set<RESULTS>                m_results;
-    std::vector<std::vector<double>> m_outlineDistances;
-    int                              m_dist;
+    std::set<RESULTS>                        m_results;
+    std::vector<std::vector<double>>         m_outlineDistances;
+    std::vector<std::pair<VERTEX*, VERTEX*>> m_outlineEnds;
+    VERTEX*                                  m_first = nullptr;
+    int                                      m_dist;
 };
 
 
@@ -3076,7 +3113,8 @@ void ZONE_FILLER::subtractHigherPriorityZones( const ZONE* aZone, PCB_LAYER_ID a
 }
 
 
-void ZONE_FILLER::connect_nearby_polys( SHAPE_POLY_SET& aPolys, double aDistance )
+void ZONE_FILLER::connect_nearby_polys( SHAPE_POLY_SET& aPolys, double aDistance, SHAPE_POLY_SET* aHoles,
+                                        int aMinWidth )
 {
     if( aPolys.OutlineCount() < 1 )
         return;
@@ -3085,17 +3123,34 @@ void ZONE_FILLER::connect_nearby_polys( SHAPE_POLY_SET& aPolys, double aDistance
 
     vs.FindResults();
 
+    const std::set<RESULTS> results = vs.GetResults();
+    const int halfNeck = KiROUND( aDistance / 2 ) - m_board->GetDesignSettings().GetDRCEpsilon() - m_maxError
+                         - pcbIUScale.mmToIU( ADVANCED_CFG::GetCfg().m_ExtraClearance );
+    POLY_YSTRIPES_INDEX holeIndex;
+
+    if( aHoles && halfNeck > 0 && !results.empty() )
+        holeIndex.Build( *aHoles );
+
     // This cannot be a reference because we need to do the comparison below while
     // changing the values
     std::map<int, std::vector<std::pair<int, VECTOR2I>>> insertion_points;
 
-    for( const RESULTS& result : vs.GetResults() )
+    for( const RESULTS& result : results )
     {
         SHAPE_LINE_CHAIN& line1 = aPolys.Outline( result.m_outline1 );
         SHAPE_LINE_CHAIN& line2 = aPolys.Outline( result.m_outline2 );
 
         VECTOR2I pt1 = line1.CPoint( result.m_vertex1 );
         VECTOR2I pt2 = line2.CPoint( result.m_vertex2 );
+        VECTOR2I mid = pt1 + ( pt2 - pt1 ) / 2;
+        VECTOR2I across = ( pt2 - pt1 ).Perpendicular().Resize( halfNeck );
+
+        // A band pinched from both sides re-inflates into a neck narrower than DRC allows, so cut it instead
+        if( aHoles && halfNeck > 0 && holeIndex.Contains( mid + across ) && holeIndex.Contains( mid - across ) )
+        {
+            TransformCircleToPolygon( *aHoles, mid, KiROUND( aDistance + aMinWidth ) / 2, m_maxError, ERROR_OUTSIDE );
+            continue;
+        }
 
         // We want to insert the existing point first so that we can place the new point
         // between the two points at the same location.
@@ -3117,8 +3172,46 @@ void ZONE_FILLER::connect_nearby_polys( SHAPE_POLY_SET& aPolys, double aDistance
                       return a.first > b.first;
                   } );
 
-        for( const auto& [vertex, pt] : vertices )
-            line.Insert( vertex + 1, pt );
+        if( line.ArcCount() > 0 )
+        {
+            for( const auto& [vertex, pt] : vertices )
+                line.Insert( vertex + 1, pt );
+
+            continue;
+        }
+
+        // One Insert() per point is quadratic on the single outline of a fractured plane
+        SHAPE_LINE_CHAIN rebuilt;
+        rebuilt.ReservePoints( line.PointCount() + vertices.size() );
+        rebuilt.SetClosed( line.IsClosed() );
+        rebuilt.SetWidth( line.Width() );
+
+        auto next = vertices.rbegin();
+
+        // Inserts at one index end up in reverse order
+        for( int ii = 0; ii < line.PointCount(); ++ii )
+        {
+            rebuilt.Append( line.CPoint( ii ), true );
+
+            if( ii + 1 == line.PointCount() )
+                break;
+
+            while( next != vertices.rend() && next->first == ii )
+            {
+                rebuilt.Append( next->second, true );
+                ++next;
+            }
+        }
+
+        // Inserts past the last point are Append() calls, which skip repeats and grow the cached box
+        *rebuilt.GetCachedBBox() = *line.GetCachedBBox();
+
+        const int endIndex = rebuilt.PointCount();
+
+        for( auto it = vertices.begin(); it != next.base(); ++it )
+            rebuilt.Insert( endIndex, it->second );
+
+        line = std::move( rebuilt );
     }
 }
 
@@ -3526,8 +3619,12 @@ bool ZONE_FILLER::fillCopperZone( const ZONE* aZone, PCB_LAYER_ID aLayer, PCB_LA
          * Connect nearby polygons with zero-width lines in order to ensure correct
          * re-inflation.
          */
+        DRC_CONSTRAINT rule = m_board->GetDesignSettings().m_DRCEngine->EvalRules( CONNECTION_WIDTH_CONSTRAINT, aZone,
+                                                                                   nullptr, aLayer );
+
         aFillPolys.Fracture();
-        connect_nearby_polys( aFillPolys, aZone->GetMinThickness() );
+        connect_nearby_polys( aFillPolys, aZone->GetMinThickness(), &clearanceHoles,
+                              std::max( aZone->GetMinThickness(), rule.Value().Min() ) );
 
         DUMP_POLYS_TO_COPPER_LAYER( aFillPolys, In10_Cu, wxT( "connected-nearby-polys" ) );
     }

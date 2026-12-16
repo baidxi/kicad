@@ -76,7 +76,8 @@ public:
      * receives why no session opened, the backend's own refusal included.
      */
     SESSION_PTR OpenSession( const wxString& aProjectPath, const MDW_PROJECT_BINDING& aBinding, int aTimeoutMs,
-                             const wxString& aUsername = wxEmptyString, MDW_RESULT* aOutcome = nullptr );
+                             const wxString& aUsername = wxEmptyString, MDW_RESULT* aOutcome = nullptr,
+                             kicad::mdw::BindingRole aRole = kicad::mdw::BR_PROJECT );
 
     /// How far opening a session has got, until there is one to ask
     enum class CONNECT_STATE
@@ -91,10 +92,12 @@ public:
      * is open or opening, so every frame of a project can ask without starting duplicates.
      * Listeners are told when the attempt starts and when it ends. aUsername is who the session
      * signs in as, empty for the server's default account, and aKeyFile the private key it signs in
-     * with, empty for the backend's default.
+     * with, empty for the backend's default. aLoginEndpoint is the only server the login may go to, empty for any.
      */
     void EnsureSessionAsync( const wxString& aProjectPath, const MDW_PROJECT_BINDING& aBinding, int aTimeoutMs,
-                             const wxString& aUsername = wxEmptyString, const wxString& aKeyFile = wxEmptyString );
+                             const wxString& aUsername = wxEmptyString, const wxString& aKeyFile = wxEmptyString,
+                             kicad::mdw::BindingRole aRole = kicad::mdw::BR_PROJECT,
+                             const wxString&         aLoginEndpoint = wxEmptyString );
 
     /// aFailure, when given, gets why the project is in BACKEND_STOPPED, the backend's own refusal included, and
     /// Ok() in any other state. Read under the same lock as the state, so a retry between them cannot clear it
@@ -138,8 +141,6 @@ public:
      * opened, replaced, restarted or closed. aOwner identifies the registration.
      */
     void AddSessionListener( const void* aOwner, std::function<void( const wxString& )> aListener );
-
-    void RemoveSessionListener( const void* aOwner );
 
     /**
      * Look for out-of-process backends that exited on their own every aIntervalMs and restart them
@@ -194,8 +195,9 @@ private:
     using OPENED = std::pair<MDW_RESULT, SESSION_PTR>;
 
     /// OpenSession() that publishes only while aProjectPath is still at aEpoch.
-    OPENED openSession( const wxString& aProjectPath, const MDW_PROJECT_BINDING& aBinding, int aTimeoutMs,
-                        std::uint64_t aEpoch, const wxString& aUsername, const wxString& aKeyFile = wxEmptyString );
+    OPENED openSession( const wxString& aProjectPath, const MDW_PROJECT_BINDING& aBinding,
+                        kicad::mdw::BindingRole aRole, int aTimeoutMs, std::uint64_t aEpoch, const wxString& aUsername,
+                        const wxString& aKeyFile = wxEmptyString, const wxString& aLoginEndpoint = wxEmptyString );
 
     MDW_BACKEND_REGISTRY                                        m_registry;
     MDW_CREDENTIALS                                             m_credentials;
@@ -239,5 +241,12 @@ private:
     // run, and read under m_mutex by all but the watch, which Shutdown() stops first
     std::unique_ptr<MDW_SERIAL_WORKER>                          m_worker;
 };
+
+class MDW_FRAMEWORK_LEASE;
+
+constexpr int MDW_CONNECT_TIMEOUT_MS = 8000;
+
+/// Leased, since a worker may still ask after shutdown has begun
+MDW_FRAMEWORK_LEASE MdwFramework( bool aGated );
 
 #endif // MDW_FRAMEWORK_H

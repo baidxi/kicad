@@ -25,21 +25,26 @@
 
 syntax = "proto3";
 
-package kiapi.mdw;
+package kicad.mdw;
 
-import "mdw/backend_base.proto";
-import "workspace/workspace_types.proto";
+import "kicad/mdw/backend_base.proto";
+import "kicad/mdw/mdw_envelope.proto";
+import "kicad/mdw/types.proto";
 
 message LockRequest
 {
+  option (capability_group) = CG_LOCKING;
+
   string item_id        = 1;
   string idempotency_id = 2;
 }
 
-message LockReply { kiapi.workspace.LockInfo lock = 1; }
+message LockReply { kicad.mdw.LockInfo lock = 1; }
 
 message UnlockRequest
 {
+  option (capability_group) = CG_LOCKING;
+
   string item_id        = 1;
   bool   force          = 2; // Administrator override of another user's lock
   string idempotency_id = 3;
@@ -48,17 +53,16 @@ message UnlockRequest
   // The claim the user confirmed releasing, as a lock read showed it: its owner_id and lock_timestamp_unix.
   // With force, a backend whose item is now held under another claim answers WE_BUSY and releases nothing.
   // Unset, a forced release removes whoever holds the item. Ignored without force
-  kiapi.workspace.LockInfo expected = 5;
+  kicad.mdw.LockInfo expected = 5;
 }
 
-message UnlockReply { kiapi.workspace.LockInfo lock = 1; }
-
-message GetLockInfoRequest { string item_id = 1; }
-message GetLockInfoReply { kiapi.workspace.LockInfo lock = 1; }
+message UnlockReply {}
 
 // The locked items under a folder, so a file list can show ownership without a query per row
 message ListLocksRequest
 {
+  option (capability_group) = CG_LOCKING;
+
   string      folder_id = 1; // Empty for every lock in the workspace
   PageRequest page      = 2;
 }
@@ -66,7 +70,7 @@ message ListLocksRequest
 message ItemLock
 {
   string                   item_id = 1;
-  kiapi.workspace.LockInfo lock    = 2;
+  kicad.mdw.LockInfo lock    = 2;
 }
 
 message ListLocksReply

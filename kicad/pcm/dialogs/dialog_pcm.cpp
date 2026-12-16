@@ -70,9 +70,7 @@ DIALOG_PCM::DIALOG_PCM( EDA_BASE_FRAME* parent, std::shared_ptr<PLUGIN_CONTENT_M
 
     m_defaultBitmap = KiBitmap( BITMAPS::icon_pcm );
 
-    // Stop the background update thread before registering the dialog window so a
-    // repository fetch running on that thread can never observe a non-null dialog
-    // pointer and attempt to show UI from a non-main thread.
+    // The update thread must be gone before it can see the dialog and build UI on its own thread
     m_pcm->StopBackgroundUpdate();
     m_pcm->SetDialogWindow( this );
 

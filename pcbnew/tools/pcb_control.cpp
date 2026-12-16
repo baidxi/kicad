@@ -68,6 +68,7 @@
 #include <pcb_drill_map.h>
 #include <pcb_table.h>
 #include <pcb_tablecell.h>
+#include <pcb_point.h>
 #include <pcb_track.h>
 #include <pcb_generator.h>
 #include <tools/pcb_edit_table_tool.h>
@@ -1278,13 +1279,13 @@ int PCB_CONTROL::Paste( const TOOL_EVENT& aEvent )
                 case PCB_TEXTBOX_T:
                 case PCB_TABLE_T:
                 case PCB_SHAPE_T:
+                case PCB_REFERENCE_IMAGE_T:
                 case PCB_BARCODE_T:
                 case PCB_DIM_ALIGNED_T:
                 case PCB_DIM_CENTER_T:
                 case PCB_DIM_LEADER_T:
                 case PCB_DIM_ORTHOGONAL_T:
                 case PCB_DIM_RADIAL_T:
-                case PCB_POINT_T:
                     clipDrawItem->SetParent( editorFootprint );
                     pastedItems.push_back( clipDrawItem );
                     break;
@@ -1299,6 +1300,25 @@ int PCB_CONTROL::Paste( const TOOL_EVENT& aEvent )
                 }
             }
 
+            // PCB_SHAPE_T releases all of Drawings(), not just the shapes.
+            clipBoard->RemoveAll( { PCB_SHAPE_T } );
+
+            for( ZONE* clipZone : clipBoard->Zones() )
+            {
+                clipZone->SetParent( editorFootprint );
+                pastedItems.push_back( clipZone );
+            }
+
+            clipBoard->RemoveAll( { PCB_ZONE_T } );
+
+            for( PCB_POINT* point : clipBoard->Points() )
+            {
+                point->SetParent( editorFootprint );
+                pastedItems.push_back( point );
+            }
+
+            clipBoard->RemoveAll( { PCB_POINT_T } );
+
             // Board-scoped constraints ride along like the footprint-scoped ones above, so a
             // constrained sketch keeps its relations when pasted into a footprint.  The clipboard
             // only carries a constraint whose every member was copied, and placeBoardItems repoints
@@ -1309,9 +1329,7 @@ int PCB_CONTROL::Paste( const TOOL_EVENT& aEvent )
                 pastedItems.push_back( constraint );
             }
 
-            // NB: PCB_SHAPE_T actually removes everything in Drawings() (including PCB_TEXTs,
-            // PCB_TABLEs, PCB_BARCODEs, dimensions, etc.), not just PCB_SHAPEs.)
-            clipBoard->RemoveAll( { PCB_SHAPE_T, PCB_CONSTRAINT_T } );
+            clipBoard->RemoveAll( { PCB_CONSTRAINT_T } );
 
             clipBoard->Visit(
                     [&]( EDA_ITEM* item, void* testData )

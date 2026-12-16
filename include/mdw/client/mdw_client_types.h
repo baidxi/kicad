@@ -23,7 +23,7 @@
 
 /**
  * @file mdw_client_types.h
- * Records shared by the workspace facades. Each mirrors a kiapi.workspace message, and enum
+ * Records shared by the workspace facades. Each mirrors a kicad.mdw message, and enum
  * numbering matches the proto so conversion is a cast.
  */
 
@@ -71,14 +71,6 @@ struct MDW_PROJECT_BINDING
     bool IsBound() const { return !backend_id.IsEmpty(); }
 
     bool operator==( const MDW_PROJECT_BINDING& aOther ) const = default;
-};
-
-
-/// Where a backend that declares no binding fields takes its binding from
-enum class MDW_BINDING_SOURCE
-{
-    NONE,
-    GIT_REMOTE ///< The remote of the project's own git repository
 };
 
 

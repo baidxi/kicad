@@ -1077,7 +1077,8 @@ SNAP_RESULT PCB_GRID_HELPER::ResolveSnap( const VECTOR2I& aOrigin, const LSET& a
     frame.rankingHysteresis = ranges.rankingHysteresis;
     frame.feasibility = m_feasibilityCallback;
     frame.trace = snapTraceCallback( context );
-    emitAngleBranchCandidates( frame.candidates, aOrigin, snapScale );
+    emitAngleBranchCandidates( frame.candidates, aOrigin, snapScale,
+                               canUseGrid() ? std::optional( aGrid ) : std::nullopt );
 
     if( m_enableSnap && inferenceSettings.objectGeometry )
     {
@@ -1106,7 +1107,7 @@ SNAP_RESULT PCB_GRID_HELPER::ResolveSnap( const VECTOR2I& aOrigin, const LSET& a
             frame.candidates.push_back( std::move( candidate ) );
     }
 
-    emitSelfAndGridCandidates( frame.candidates, context, aOrigin, nearestGrid, snapScale, snapRange, m_enableGrid );
+    emitSelfAndGridCandidates( frame.candidates, context, aOrigin, nearestGrid, snapScale, snapRange, canUseGrid() );
 
     const int snapIn = ranges.in;
     const int snapOut = ranges.out;
@@ -1232,13 +1233,16 @@ SNAP_RESULT PCB_GRID_HELPER::ResolveSnap( const VECTOR2I& aOrigin, const LSET& a
         {
             wxLogTrace( traceSnap, "    Checking snap lines..." );
 
-            OPT_VECTOR2I snapLineSnap = snapLineManager.GetNearestSnapLinePoint( aOrigin, nearestGrid, snapDist,
-                                                                                 snapRange, gridSize, GetOrigin() );
+            // A zero grid keeps diagonal snap lines off grid intersections when grid snapping is off
+            const VECTOR2D snapLineGrid = canUseGrid() ? gridSize : VECTOR2D( 0, 0 );
+            OPT_VECTOR2I   snapLineSnap = snapLineManager.GetNearestSnapLinePoint( aOrigin, nearestGrid, snapDist,
+                                                                                   snapRange, snapLineGrid,
+                                                                                   GetOrigin() );
 
             if( !snapLineSnap && constructionEnabled )
             {
                 std::optional<VECTOR2I> constructionSnap =
-                        SnapToConstructionLines( aOrigin, nearestGrid, gridSize, snapRange );
+                        SnapToConstructionLines( aOrigin, nearestGrid, gridSize, snapRange, ranges.out );
 
                 if( constructionSnap )
                     snapLineSnap = *constructionSnap;

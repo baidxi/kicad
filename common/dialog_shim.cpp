@@ -1303,6 +1303,12 @@ void DIALOG_SHIM::ExcludeFromControlUndoRedo( wxWindow* aWindow )
 }
 
 
+void DIALOG_SHIM::ResetEscapeText( wxTextCtrl* aCtrl )
+{
+    m_beforeEditValues[aCtrl] = aCtrl->GetValue();
+}
+
+
 void DIALOG_SHIM::RegisterUnitBinder( UNIT_BINDER* aUnitBinder, wxWindow* aWindow )
 {
     m_unitBinders[ aWindow ] = aUnitBinder;

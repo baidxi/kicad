@@ -44,6 +44,7 @@
 #include <schematic_lexer.h>
 #include <sch_bitmap.h>
 #include <sch_bus_entry.h>
+#include <gestfich.h>
 #include <sch_edit_frame.h>       // SYMBOL_ORIENTATION_T
 #include <sch_group.h>
 #include <sch_io/kicad_sexpr/sch_io_kicad_sexpr.h>
@@ -200,6 +201,18 @@ void SCH_IO_KICAD_SEXPR::loadHierarchy( const SCH_SHEET_PATH& aParentSheetPath, 
 {
     m_currentSheetPath.push_back( aSheet );
 
+    // If someone created a subsheet with no filename, don't let it block the rest of the load
+    if( !aSheet->GetScreen() && aSheet->GetFileName().IsEmpty() )
+    {
+        m_currentSheetPath.pop_back();
+
+        // shouldn't happen...
+        if( aSheet == m_rootSheet )
+            THROW_IO_ERROR( _( "The root schematic has no file name." ) );
+
+        return;
+    }
+
     SCH_SCREEN* screen = nullptr;
 
     if( !aSheet->GetScreen() )
@@ -331,6 +344,11 @@ void SCH_IO_KICAD_SEXPR::loadHierarchy( const SCH_SHEET_PATH& aParentSheetPath, 
 
 void SCH_IO_KICAD_SEXPR::loadFile( const wxString& aFileName, SCH_SHEET* aSheet )
 {
+    std::error_code ec;
+
+    // Taken before the open, so a write during the load leaves this time older than the file
+    m_fileTimesAtOpen[aFileName] = std::filesystem::last_write_time( ToFsPath( aFileName ), ec );
+
     FILE_LINE_READER reader( aFileName );
 
     size_t lineCount = 0;

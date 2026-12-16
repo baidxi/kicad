@@ -38,8 +38,8 @@
 #include <mdw_runtime/mdw_staged_folder.h>
 #include <mdw_runtime/mdw_strings.h>
 
-#include <api/mdw/backend_revisions.pb.h>
-#include <api/mdw/backend_shared_libs.pb.h>
+#include <kicad/mdw/backend_revisions.pb.h>
+#include <kicad/mdw/backend_shared_libs.pb.h>
 
 #include <git2.h>
 #include <wx/datetime.h>
@@ -55,8 +55,8 @@
 #include <vector>
 
 namespace fs = std::filesystem;
-namespace mdw = kiapi::mdw;
-namespace ws = kiapi::workspace;
+namespace mdw = kicad::mdw;
+namespace ws = kicad::mdw;
 
 namespace
 {
@@ -1056,9 +1056,8 @@ void stageLineEnds( git_repository* aRepo, const std::string& aHead,
 }
 
 
-/// What commit aCommit holds as libraries below aFolder. With aNamesOnly only the library list, which reads no blob
-CONTENT contentAt( git_repository* aRepo, const std::string& aCommit, const std::string& aFolder = std::string(),
-                   bool aNamesOnly = false )
+/// What commit aCommit holds as libraries below aFolder
+CONTENT contentAt( git_repository* aRepo, const std::string& aCommit, const std::string& aFolder = std::string() )
 {
     CONTENT content;
 
@@ -1081,12 +1080,6 @@ CONTENT contentAt( git_repository* aRepo, const std::string& aCommit, const std:
         if( aEntry.mode == GIT_FILEMODE_LINK )
         {
             content.links.insert( aEntry.path );
-            return KIGIT_WALK::CONTINUE;
-        }
-
-        if( aNamesOnly )
-        {
-            content.AddLibrary( aEntry.path );
             return KIGIT_WALK::CONTINUE;
         }
 
@@ -3288,28 +3281,6 @@ void MDW_GIT_SHARED_LIBRARIES::Register()
         return MdwOk();
     };
 
-    m_server.RegisterHandler<mdw::ListSharedLibrariesRequest, mdw::ListSharedLibrariesReply>(
-            [this, view, fetch, snapshot, latest]( const mdw::ListSharedLibrariesRequest&,
-                                                   mdw::ListSharedLibrariesReply& aReply )
-            {
-                std::lock_guard<std::mutex> lock( m_repoMutex );
-                COPY                        copy;
-                std::string                 head;
-
-                if( ws::WorkspaceError error = view( copy ); error.code() != ws::WE_OK )
-                    return error;
-
-                if( ws::WorkspaceError error = fetch( copy ); error.code() != ws::WE_OK )
-                    return error;
-
-                if( ws::WorkspaceError error = latest( copy, head ); error.code() != ws::WE_OK )
-                    return error;
-
-                addLibraries( contentAt( copy.Handle(), head, std::string(), true ), *aReply.mutable_libraries() );
-                snapshot( copy, head, std::string(), *aReply.mutable_latest() );
-                return MdwOk();
-            } );
-
     m_server.RegisterHandler<mdw::MaterializeSharedLibrariesRequest, mdw::MaterializeSharedLibrariesReply>(
             [this, open, fetch, snapshot, latest, memberRows]( const mdw::MaterializeSharedLibrariesRequest& aRequest,
                                                                mdw::MaterializeSharedLibrariesReply&         aReply )
@@ -3647,7 +3618,7 @@ void MDW_GIT_SHARED_LIBRARIES::Register()
                     {
                         std::optional<std::string> bytes = MDW_ReadFile( copy.root / MdwFsPath( fileOf( id ) ) );
 
-                        if( !bytes || KIGIT::BlobDigest( *bytes ) != resolution.whole_file_of() )
+                        if( !bytes || MdwFileDigest( *bytes ) != resolution.whole_file_of() )
                         {
                             resolved.erase( id );
                             stale.insert( id );
@@ -4167,6 +4138,12 @@ void MDW_GIT_SHARED_LIBRARIES::Register()
                 if( locator().empty() )
                     return noLibrarySource();
 
+                const bool named = !aRequest.item_ids().empty() || !aRequest.whole_files().empty();
+
+                // A request that lost its list must not read as every change
+                if( named == aRequest.all_changed() )
+                    return MdwFail( ws::WE_INVALID_PARAMETER, "A check-in names its members or sets all_changed" );
+
                 if( !IsCopy( aRequest.local_root() ) )
                     return MdwFail( ws::WE_INVALID_PARAMETER, aRequest.local_root() + " is not a copy of this source" );
 
@@ -4257,8 +4234,7 @@ void MDW_GIT_SHARED_LIBRARIES::Register()
                     }
                 }
 
-                // Files named whole are all the caller asks for, so no member is added to them
-                if( wanted.empty() && aRequest.whole_files().empty() )
+                if( aRequest.all_changed() )
                 {
                     std::set<std::string> ids;
 
@@ -4384,7 +4360,7 @@ void MDW_GIT_SHARED_LIBRARIES::Register()
                     // One read is digested and then committed, so an edit saved since listing cannot go in unseen
                     std::optional<std::string> raw = MDW_ReadFile( copy.root / MdwFsPath( file ) );
 
-                    if( !raw || KIGIT::BlobDigest( *raw ) != digest )
+                    if( !raw || MdwFileDigest( *raw ) != digest )
                         return MdwFail( ws::WE_VERSION_CONFLICT, file + " changed since it was listed" );
 
                     // Only an edit to a released member keeps to the release rules, since the request vouches that the

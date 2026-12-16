@@ -1370,17 +1370,15 @@ std::unordered_map<wxString, wxBitmap> PLUGIN_CONTENT_MANAGER::GetInstalledPacka
 
 struct UPDATE_CANCELLER
 {
-    UPDATE_CANCELLER( std::shared_ptr<BACKGROUND_JOB>& aJob ) : m_jobToCancel( aJob ) {};
+    UPDATE_CANCELLER( const std::shared_ptr<BACKGROUND_JOB>& aJob ) : m_jobToCancel( aJob ) {};
     ~UPDATE_CANCELLER()
     {
         if( m_jobToCancel )
-        {
             Pgm().GetBackgroundJobMonitor().Remove( m_jobToCancel );
-            m_jobToCancel.reset();
-        }
     }
 
-    std::shared_ptr<BACKGROUND_JOB>& m_jobToCancel;
+    // A copy, since the owner may read its own pointer while this thread winds down
+    std::shared_ptr<BACKGROUND_JOB> m_jobToCancel;
 };
 
 
@@ -1398,7 +1396,10 @@ void PLUGIN_CONTENT_MANAGER::RunBackgroundUpdate()
                 UPDATE_CANCELLER canceller( m_updateBackgroundJob );
 
                 if( m_installed.size() == 0 )
+                {
+                    m_availableUpdateCallback( 0 );
                     return;
+                }
 
                 int maxProgress = m_repository_list.size() + m_installed.size();
                 m_updateBackgroundJob->m_reporter->SetNumPhases( maxProgress );
@@ -1467,6 +1468,7 @@ void PLUGIN_CONTENT_MANAGER::StopBackgroundUpdate()
             m_updateBackgroundJob->m_reporter->Cancel();
 
         m_updateThread.join();
+        m_updateBackgroundJob.reset();
     }
 }
 

@@ -25,9 +25,9 @@
 #include <mdw/mdw_backend.h>
 #include <mdw/mdw_backend_supervisor.h>
 
-#include <api/mdw/backend_base.pb.h>
-#include <api/mdw/backend_locking.pb.h>
-#include <api/mdw/backend_revisions.pb.h>
+#include <kicad/mdw/backend_base.pb.h>
+#include <kicad/mdw/backend_locking.pb.h>
+#include <kicad/mdw/backend_revisions.pb.h>
 
 #include <git/kigit_platform.h>
 #include <qa_utils/env_var_utils.h>
@@ -47,8 +47,8 @@
 #include <vector>
 
 namespace fs = std::filesystem;
-namespace mdw = kiapi::mdw;
-namespace ws = kiapi::workspace;
+namespace mdw = kicad::mdw;
+namespace ws = kicad::mdw;
 
 
 namespace
@@ -142,7 +142,7 @@ public:
     {
         MDW_BACKEND_MANIFEST manifest;
         manifest.backend_id = wxS( "org.kicad.mdw.git" );
-        manifest.executable_path = wxString::FromUTF8( MDW_GIT_EXECUTABLE );
+        manifest.command = { wxString::FromUTF8( MDW_GIT_EXECUTABLE ) };
 
         MDW_BACKEND_CONTEXT context;
         context.workspaceId = wxS( "acme" );
@@ -227,6 +227,7 @@ public:
 
         BOOST_REQUIRE( m_backend->CallSync( request, reply, 8000 ).IsOk() );
         BOOST_CHECK_EQUAL( reply.parts_size(), 1 );
+        m_holdMessage = reply.hold_message();
         return reply.hold();
     }
 
@@ -235,6 +236,7 @@ public:
     KIGIT::GitRepositoryPtr                 m_repo;
     std::unique_ptr<MDW_BACKEND_SUPERVISOR> m_supervisor;
     std::shared_ptr<MDW_BACKEND>            m_backend;
+    std::string                             m_holdMessage;
 };
 
 
@@ -477,11 +479,12 @@ BOOST_FIXTURE_TEST_CASE( CheckReportsTheHoldReleaseRefusesOn, PROJECT_REPO_FIXTU
     git_oid oid;
     BOOST_REQUIRE_EQUAL( git_oid_fromstr( &oid, head.c_str() ), GIT_OK );
     BOOST_REQUIRE_EQUAL( git_repository_set_head_detached( m_repo.get(), &oid ), GIT_OK );
-    BOOST_CHECK_EQUAL( Hold( "ctrl-board.kicad_pro" ), mdw::HOLD_DETACHED );
+    BOOST_CHECK_EQUAL( Hold( "ctrl-board.kicad_pro" ), mdw::HOLD_BACKEND );
+    BOOST_CHECK_NE( m_holdMessage.find( "not on a branch" ), std::string::npos );
     BOOST_REQUIRE_EQUAL( git_repository_set_head( m_repo.get(), "refs/heads/main" ), GIT_OK );
 
     BOOST_REQUIRE_EQUAL( git_remote_delete( m_repo.get(), "origin" ), GIT_OK );
-    BOOST_CHECK_EQUAL( Hold( "ctrl-board.kicad_pro" ), mdw::HOLD_NO_REMOTE );
+    BOOST_CHECK_EQUAL( Hold( "ctrl-board.kicad_pro" ), mdw::HOLD_BACKEND );
 }
 
 
@@ -559,11 +562,13 @@ BOOST_FIXTURE_TEST_CASE( LockInfoNamesTheHolderOwnerAndAuthor, PROJECT_REPO_FIXT
 
     BOOST_REQUIRE( m_backend->CallSync( lock, locked, 30000 ).IsOk() );
 
-    mdw::GetLockInfoRequest query;
-    mdw::GetLockInfoReply   held;
-    query.set_item_id( "ctrl-board.kicad_pcb" );
+    mdw::ListLocksRequest query;
+    mdw::ListLocksReply   reply;
 
-    BOOST_REQUIRE( m_backend->CallSync( query, held, 30000 ).IsOk() );
+    BOOST_REQUIRE( m_backend->CallSync( query, reply, 30000 ).IsOk() );
+    BOOST_REQUIRE_EQUAL( reply.locks_size(), 1 );
+
+    const mdw::ItemLock& held = reply.locks( 0 );
     BOOST_REQUIRE( held.lock().is_locked() );
     BOOST_CHECK( held.lock().locked_by_me() );
 

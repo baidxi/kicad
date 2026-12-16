@@ -2903,8 +2903,8 @@ void CREEPAGE_GRAPH::GeneratePaths( double aMaxWeight, PCB_LAYER_ID aLayer,
                         {
                             VECTOR2I pos1 = gn1->m_parent->GetPos();
                             VECTOR2I pos2 = gn2->m_parent->GetPos();
-                            int      r1 = gn1->m_parent->GetRadius();
-                            int      r2 = gn2->m_parent->GetRadius();
+                            int      r1 = gn1->m_parent->GetBoundingRadius();
+                            int      r2 = gn2->m_parent->GetBoundingRadius();
 
                             int64_t centerDistSq = ( pos1 - pos2 ).SquaredEuclideanNorm();
                             double  threshold = aMaxWeight + r1 + r2;
@@ -2962,13 +2962,20 @@ void CREEPAGE_GRAPH::GeneratePaths( double aMaxWeight, PCB_LAYER_ID aLayer,
     for( const auto& [parent, net_groups] : parent_net_groups )
     {
         std::vector<std::shared_ptr<GRAPH_NODE>> sameParentNodes;
+        std::vector<size_t>                      conductiveRunEnd;
 
         for( const auto& [net, nodeList] : net_groups )
+        {
+            size_t runEnd = nodeList.front()->m_parent->IsConductive() ? sameParentNodes.size() + nodeList.size() : 0;
+
             sameParentNodes.insert( sameParentNodes.end(), nodeList.begin(), nodeList.end() );
+            conductiveRunEnd.insert( conductiveRunEnd.end(), nodeList.size(), runEnd );
+        }
 
         for( size_t i = 0; i < sameParentNodes.size(); i++ )
         {
-            for( size_t j = i + 1; j < sameParentNodes.size(); j++ )
+            // A zone fill is one parent with thousands of same-net nodes; none of them pair with each other
+            for( size_t j = std::max( i + 1, conductiveRunEnd[i] ); j < sameParentNodes.size(); j++ )
             {
                 auto& gn1 = sameParentNodes[i];
                 auto& gn2 = sameParentNodes[j];
@@ -2986,8 +2993,8 @@ void CREEPAGE_GRAPH::GeneratePaths( double aMaxWeight, PCB_LAYER_ID aLayer,
 
                 VECTOR2I pos1 = gn1->m_parent->GetPos();
                 VECTOR2I pos2 = gn2->m_parent->GetPos();
-                int      r1 = gn1->m_parent->GetRadius();
-                int      r2 = gn2->m_parent->GetRadius();
+                int      r1 = gn1->m_parent->GetBoundingRadius();
+                int      r2 = gn2->m_parent->GetBoundingRadius();
 
                 int64_t centerDistSq = ( pos1 - pos2 ).SquaredEuclideanNorm();
                 double  threshold = aMaxWeight + r1 + r2;
@@ -3117,7 +3124,7 @@ void CREEPAGE_GRAPH::detachConnection( const std::shared_ptr<GRAPH_CONNECTION>& 
 }
 
 
-void CREEPAGE_GRAPH::TruncateToPrefix( size_t aNodeCount, size_t aConnectionCount )
+void CREEPAGE_GRAPH::TruncateToPrefix( size_t aNodeCount, size_t aConnectionCount, size_t aShapeCount )
 {
     size_t vectorSize = m_connections.size();
 
@@ -3127,6 +3134,9 @@ void CREEPAGE_GRAPH::TruncateToPrefix( size_t aNodeCount, size_t aConnectionCoun
 
     m_connections.resize( aConnectionCount, nullptr );
     m_nodes.resize( aNodeCount, nullptr );
+
+    // Only the dropped nodes pointed at these, so the shapes go with them
+    m_shapeCollection.resize( aShapeCount );
 
     // Without this, stale per-solve nodes corrupt subsequent FindNode/AddNode lookups
     m_nodeset.clear();

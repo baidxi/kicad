@@ -20,6 +20,8 @@
 #ifndef MDW_GIT_TEST_UTILS_H
 #define MDW_GIT_TEST_UTILS_H
 
+#include "mdw_git_checkouts.h"
+
 #include <boost/test/unit_test.hpp>
 
 #include <mdw/mdw_backend_supervisor.h>
@@ -35,6 +37,8 @@
 
 #include <qa_utils/env_var_utils.h>
 #include <qa_utils/file_utils.h>
+
+#include <mdw_runtime/mdw_backend_server.h>
 
 #include <wx/app.h>
 #include <wx/filename.h>
@@ -196,11 +200,25 @@ inline fs::path makeProject( const fs::path& aDir, const std::string& aUrl )
 }
 
 
+/// Hold aItemId's tracking ref in the repository at aGitDir as another git process would, so a claim taken now is not
+/// tracked and Find reads it as free
+inline void holdTrackingRef( const fs::path& aGitDir, const std::string& aItemId )
+{
+    const fs::path tracking = aGitDir / "refs/kicad-remote/origin/checkouts";
+
+    fs::create_directories( tracking );
+    std::ofstream( tracking / ( MDW_GIT_CHECKOUTS::RefComponent( aItemId ) + ".lock" ) ) << "held";
+}
+
+
 inline MDW_BACKEND_MANIFEST gitManifest()
 {
     MDW_BACKEND_MANIFEST manifest;
     manifest.backend_id = wxS( "org.kicad.mdw.git" );
-    manifest.executable_path = wxString::FromUTF8( MDW_GIT_EXECUTABLE );
+    manifest.command = { wxString::FromUTF8( MDW_GIT_EXECUTABLE ) };
+    manifest.binds_project_repository = true;
+    manifest.per_project_login = true;
+    manifest.items_are_relative_paths = true;
 
     return manifest;
 }
@@ -231,19 +249,35 @@ inline std::unique_ptr<MDW_SESSION> projectGitSession( const SCOPED_DATA_DIR& aD
 }
 
 
-/// Offer aFramework the backend aId run from aExecutable, as an installed manifest would
-inline void offerBackend( MDW_FRAMEWORK& aFramework, const SCOPED_DATA_DIR& aData, const std::string& aId,
-                          const std::string& aExecutable, nlohmann::json aManifest = nlohmann::json::object() )
+/// A current manifest for the backend aId run by aCommand
+inline nlohmann::json backendManifest( const std::string& aId, const std::vector<std::string>& aCommand )
 {
-    const fs::path dir = aData.Path() / "backends";
+    return { { "manifest_version", 1 },
+             { "protocol", { { "major", MDW_PROTOCOL_VERSION_MAJOR }, { "minor", MDW_PROTOCOL_VERSION_MINOR } } },
+             { "id", aId },
+             { "command", aCommand } };
+}
+
+
+/// Offer aFramework the backend aManifest describes, as an installed manifest would
+inline void offerBackend( MDW_FRAMEWORK& aFramework, const SCOPED_DATA_DIR& aData, const nlohmann::json& aManifest )
+{
+    const fs::path    dir = aData.Path() / "backends";
+    const std::string id = aManifest.at( "id" );
     fs::create_directories( dir );
 
-    aManifest["id"] = aId;
-    aManifest["executable"] = aExecutable;
-    std::ofstream( dir / ( aId + ".kicad-mdw.json" ) ) << aManifest.dump();
+    std::ofstream( dir / ( id + ".kicad-mdw.json" ) ) << aManifest.dump();
 
     aFramework.Registry().Discover( { wxString::FromUTF8( dir.string() ) } );
-    BOOST_REQUIRE( aFramework.Registry().Find( wxString::FromUTF8( aId ) ) );
+    BOOST_REQUIRE( aFramework.Registry().Find( wxString::FromUTF8( id ) ) );
+}
+
+
+/// Offer aFramework the backend aId run from aExecutable, as an installed manifest would
+inline void offerBackend( MDW_FRAMEWORK& aFramework, const SCOPED_DATA_DIR& aData, const std::string& aId,
+                          const std::string& aExecutable )
+{
+    offerBackend( aFramework, aData, backendManifest( aId, { aExecutable } ) );
 }
 
 

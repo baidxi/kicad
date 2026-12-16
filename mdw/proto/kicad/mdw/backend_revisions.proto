@@ -31,33 +31,38 @@
 
 syntax = "proto3";
 
-package kiapi.mdw;
+package kicad.mdw;
 
-import "mdw/backend_base.proto";
-import "workspace/workspace_types.proto";
+import "kicad/mdw/backend_base.proto";
+import "kicad/mdw/mdw_envelope.proto";
+import "kicad/mdw/types.proto";
 
 // Newest first
 message GetRevisionHistoryRequest
 {
+  option (capability_group) = CG_REVISIONS;
+
   string      item_id = 1;
   PageRequest page    = 2;
 }
 
 message GetRevisionHistoryReply
 {
-  repeated kiapi.workspace.Revision revisions       = 1;
+  repeated kicad.mdw.Revision revisions       = 1;
   string                            next_page_token = 2;
 }
 
 message DownloadRevisionRequest
 {
+  option (capability_group) = CG_REVISIONS;
+
   string item_id     = 1;
   string revision_id = 2;
   string local_path  = 3;
 }
 
 // The revision written, which for an empty revision_id is the latest
-message DownloadRevisionReply { kiapi.workspace.Revision revision = 1; }
+message DownloadRevisionReply { kicad.mdw.Revision revision = 1; }
 
 enum PlacedPartStatus
 {
@@ -85,7 +90,7 @@ message PartFacts
   string                         matched_revision_label = 3;
   string                         latest_revision_label  = 4;
   string                         message                = 5;
-  kiapi.workspace.LifecycleState matched_state          = 6;
+  kicad.mdw.LifecycleState matched_state          = 6;
 }
 
 /*
@@ -98,17 +103,17 @@ message PartFacts
  */
 message PlacedPart
 {
-  kiapi.workspace.ItemRef item                = 1;
+  kicad.mdw.ItemRef item                = 1;
   string                  content_digest      = 2;
   repeated string         references          = 3; // Designators
-  kiapi.workspace.ItemRef part                = 4;
+  kicad.mdw.ItemRef part                = 4;
   string                  part_revision_id    = 5;
   PartFacts               owner_facts         = 6;
   string                  lib_id              = 7; // As placed, for display
 }
 
 // Asked of the source that owns the members. One answer per part, in request order
-message CheckPlacedPartsRequest { repeated PlacedPart parts = 1; }
+message CheckPlacedPartsRequest { option (capability_group) = CG_REVISIONS; repeated PlacedPart parts = 1; }
 message CheckPlacedPartsReply { repeated PartFacts facts = 1; }
 
 enum Severity
@@ -129,6 +134,8 @@ message PlacedPartCheck
 
 message CheckBaselineRequest
 {
+  option (capability_group) = CG_REVISIONS;
+
   string              item_id     = 1; // The project item, empty for a design not added to the source yet
   string              revision_id = 2; // The project revision to release
   repeated PlacedPart parts       = 3;
@@ -140,17 +147,17 @@ enum BaselineHold
   HOLD_UNKNOWN     = 0;
   HOLD_NONE        = 1;
   HOLD_UNCOMMITTED = 2; // The project has changes no revision holds
-  HOLD_DETACHED    = 3; // The project is on no branch
-  HOLD_NO_REMOTE   = 4; // The project has nowhere to share a release
-  HOLD_LOCKED      = 5; // Another user has the project checked out
+  HOLD_LOCKED      = 3; // Another user has the project checked out
+  HOLD_BACKEND     = 4; // A condition of the backend's own, which hold_message states and only the user can clear
 }
 
 // One check per request part, in request order
 message CheckBaselineReply
 {
-  repeated PlacedPartCheck parts  = 1;
-  BaselineHold             hold   = 2; // The first hold, in the order the user must clear them
-  string                   holder = 3; // Display name of the user holding a HOLD_LOCKED project
+  repeated PlacedPartCheck parts        = 1;
+  BaselineHold             hold         = 2; // The first hold, in the order the user must clear them
+  string                   holder       = 3; // Display name of the user holding a HOLD_LOCKED project
+  string                   hold_message = 4; // Display text for HOLD_BACKEND, required there and empty otherwise
 }
 
 // Why parts[part_index] may be released as placed despite its check
@@ -158,11 +165,13 @@ message BaselineException
 {
   uint32                 part_index = 1;
   string                 note       = 2;
-  kiapi.workspace.EcoRef eco        = 3;
+  kicad.mdw.EcoRef eco        = 3;
 }
 
 message CreateBaselineRequest
 {
+  option (capability_group) = CG_REVISIONS;
+
   string                     item_id         = 1; // The project item
   string                     revision_id     = 2; // The project revision to release
   repeated PlacedPart        parts           = 3;
@@ -174,7 +183,7 @@ message CreateBaselineRequest
 
 message CreateBaselineReply
 {
-  kiapi.workspace.ChangeOutcome outcome  = 1;
-  kiapi.workspace.Revision      baseline = 2; // Set when applied
-  kiapi.workspace.PendingChange pending  = 3; // Set when pending
+  kicad.mdw.ChangeOutcome outcome  = 1;
+  kicad.mdw.Revision      baseline = 2; // Set when applied
+  kicad.mdw.PendingChange pending  = 3; // Set when pending
 }

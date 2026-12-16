@@ -27,7 +27,7 @@
 #include <git/kicad_git_common.h>
 #include <git/kigit_platform.h>
 
-#include <api/mdw/backend_base.pb.h>
+#include <kicad/mdw/backend_base.pb.h>
 
 #include <chrono>
 #include <future>
@@ -69,9 +69,11 @@ std::uint64_t MDW_FRAMEWORK::openEpoch( const wxString& aProjectPath ) const
 
 MDW_FRAMEWORK::SESSION_PTR MDW_FRAMEWORK::OpenSession( const wxString&            aProjectPath,
                                                        const MDW_PROJECT_BINDING& aBinding, int aTimeoutMs,
-                                                       const wxString& aUsername, MDW_RESULT* aOutcome )
+                                                       const wxString& aUsername, MDW_RESULT* aOutcome,
+                                                       kicad::mdw::BindingRole aRole )
 {
-    auto [opened, session] = openSession( aProjectPath, aBinding, aTimeoutMs, openEpoch( aProjectPath ), aUsername );
+    auto [opened, session] =
+            openSession( aProjectPath, aBinding, aRole, aTimeoutMs, openEpoch( aProjectPath ), aUsername );
 
     if( aOutcome )
         *aOutcome = opened;
@@ -81,8 +83,9 @@ MDW_FRAMEWORK::SESSION_PTR MDW_FRAMEWORK::OpenSession( const wxString&          
 
 
 MDW_FRAMEWORK::OPENED MDW_FRAMEWORK::openSession( const wxString& aProjectPath, const MDW_PROJECT_BINDING& aBinding,
-                                                  int aTimeoutMs, std::uint64_t aEpoch, const wxString& aUsername,
-                                                  const wxString& aKeyFile )
+                                                  kicad::mdw::BindingRole aRole, int aTimeoutMs, std::uint64_t aEpoch,
+                                                  const wxString& aUsername, const wxString& aKeyFile,
+                                                  const wxString& aLoginEndpoint )
 {
     if( !aBinding.IsBound() )
         return { MDW_RESULT::Fail( MDW_ERROR_CODE::INVALID_PARAMETER ), nullptr };
@@ -108,6 +111,8 @@ MDW_FRAMEWORK::OPENED MDW_FRAMEWORK::openSession( const wxString& aProjectPath, 
     context.projectPath = aProjectPath;
     context.workspaceId = aBinding.workspace_id;
     context.locator = aBinding.binding;
+    context.role = aRole;
+    context.loginEndpoint = aLoginEndpoint;
 
     auto       supervisor = std::make_unique<MDW_BACKEND_SUPERVISOR>( *manifest, context );
     MDW_RESULT launched = supervisor->Launch( aTimeoutMs );
@@ -195,7 +200,8 @@ MDW_FRAMEWORK::OPENED MDW_FRAMEWORK::openSession( const wxString& aProjectPath, 
 
 
 void MDW_FRAMEWORK::EnsureSessionAsync( const wxString& aProjectPath, const MDW_PROJECT_BINDING& aBinding,
-                                        int aTimeoutMs, const wxString& aUsername, const wxString& aKeyFile )
+                                        int aTimeoutMs, const wxString& aUsername, const wxString& aKeyFile,
+                                        kicad::mdw::BindingRole aRole, const wxString& aLoginEndpoint )
 {
     if( !aBinding.IsBound() )
         return;
@@ -233,15 +239,15 @@ void MDW_FRAMEWORK::EnsureSessionAsync( const wxString& aProjectPath, const MDW_
         return;
 
     m_worker->Post(
-            [this, aProjectPath, aBinding, aTimeoutMs, epoch, aUsername, aKeyFile]()
+            [this, aProjectPath, aBinding, aRole, aTimeoutMs, epoch, aUsername, aKeyFile, aLoginEndpoint]()
             {
                 SESSION_PTR existing = Session( aProjectPath );
 
                 // A synchronous open may have won the race since this was queued
-                const auto [opened, session] =
-                        existing && existing->Binding() == aBinding
-                                ? OPENED( MDW_RESULT::Ok(), existing )
-                                : openSession( aProjectPath, aBinding, aTimeoutMs, epoch, aUsername, aKeyFile );
+                const auto [opened, session] = existing && existing->Binding() == aBinding
+                                                       ? OPENED( MDW_RESULT::Ok(), existing )
+                                                       : openSession( aProjectPath, aBinding, aRole, aTimeoutMs, epoch,
+                                                                      aUsername, aKeyFile, aLoginEndpoint );
 
                 {
                     std::lock_guard<std::mutex> guard( m_mutex );
@@ -290,14 +296,16 @@ MDW_TYPED_CREDENTIALS MDW_FRAMEWORK::StoredCredentials( const MDW_SESSION& aSess
     if( status.realm.IsEmpty() )
         return MDW_TYPED_CREDENTIALS();
 
-    return m_credentials.Find( status.realm, status.username ).value_or( MDW_TYPED_CREDENTIALS() );
+    return m_credentials.Find( status.realm, status.username, aSession.SignInForm() )
+            .value_or( MDW_TYPED_CREDENTIALS() );
 }
 
 
 bool MDW_FRAMEWORK::HasUnrefusedStoredLogin( const MDW_SESSION& aSession ) const
 {
     const MDW_CONNECTION_STATUS          status = aSession.Status();
-    std::optional<MDW_TYPED_CREDENTIALS> stored = m_credentials.Find( status.realm, status.username );
+    std::optional<MDW_TYPED_CREDENTIALS> stored =
+            m_credentials.Find( status.realm, status.username, aSession.SignInForm() );
 
     return stored && !aSession.StoredLoginRefused( *stored );
 }
@@ -359,8 +367,8 @@ MDW_RESULT MDW_FRAMEWORK::Reconnect( const wxString& aProjectPath, const MDW_CON
     // Only the backend whose connection met the key may trust it
     if( aAnswer.trust )
     {
-        kiapi::mdw::TrustHostKeyRequest request;
-        kiapi::mdw::TrustHostKeyReply   reply;
+        kicad::mdw::TrustHostKeyRequest request;
+        kicad::mdw::TrustHostKeyReply   reply;
         MdwToProto( request.mutable_host_key(), *aAnswer.trust );
 
         if( MDW_RESULT trusted = backend->CallSync( request, reply, aTimeoutMs ); !trusted.IsOk() )
@@ -512,13 +520,6 @@ void MDW_FRAMEWORK::AddSessionListener( const void* aOwner,
 }
 
 
-void MDW_FRAMEWORK::RemoveSessionListener( const void* aOwner )
-{
-    std::lock_guard<std::mutex> lock( m_listenerMutex );
-    m_listeners.erase( aOwner );
-}
-
-
 std::weak_ptr<int> MDW_FRAMEWORK::lifetimeToken()
 {
     std::lock_guard<std::mutex> lock( m_listenerMutex );
@@ -531,7 +532,7 @@ void MDW_FRAMEWORK::notify( const wxString& aProjectPath )
     if( !wxTheApp )
         return;
 
-    // Listeners are looked up when the call runs, so one removed in the meantime is skipped
+    // Listeners are looked up when the call runs, so one replaced in the meantime is skipped
     std::weak_ptr<int> lifetime = lifetimeToken();
 
     wxTheApp->CallAfter(

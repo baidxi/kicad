@@ -53,6 +53,7 @@
 #include <properties/property_validators.h>
 #include <properties/property.h>
 #include <properties/property_mgr.h>
+#include <diff_merge/property_value_converter.h>
 #include <pgm_base.h>
 #include <wx/log.h>
 
@@ -511,6 +512,8 @@ void SCH_SHEET::GetContextualTextVars( wxArrayString* aVars ) const
     add( wxT( "ERC_ERROR <message_text>" ) );
     add( wxT( "ERC_WARNING <message_text>" ) );
 
+    AppendCustomPropertyTextVars( aVars );
+
     m_screen->GetTitleBlock().GetContextualTextVars( aVars );
 }
 
@@ -605,6 +608,36 @@ bool SCH_SHEET::ResolveTextVar( const SCH_SHEET_PATH* aPath, wxString* token, in
         if( aPath->GetDNP( variant ) || this->ResolveDNP( aPath, variant ) )
             *token = wxS( "DNP" );
 
+        return true;
+    }
+    else if( token->StartsWith( wxS( "PROPERTY." ) ) )
+    {
+        wxString propertyName = token->AfterFirst( '.' );
+
+        std::vector<PROPERTY_BASE*> dynamicProperties = GetDynamicProperties();
+        PROPERTY_BASE* property = FindPropertyForTextVar( TYPE_HASH( *this ), dynamicProperties, propertyName );
+
+        if( !property && propertyName.Contains( wxS( "_" ) ) )
+        {
+            propertyName.Replace( wxS( "_" ), wxS( " " ) );
+            property = FindPropertyForTextVar( TYPE_HASH( *this ), dynamicProperties, propertyName );
+        }
+
+        if( !property || property->IsHiddenFromPropertiesManager() )
+            return false;
+
+        PROPERTY_MANAGER& propMgr = PROPERTY_MANAGER::Instance();
+
+        if( !propMgr.IsAvailableFor( TYPE_HASH( *this ), property, const_cast<SCH_SHEET*>( this ) ) )
+            return false;
+
+        wxAny sourceValue = Get( property );
+        KICAD_DIFF::DIFF_VALUE value = KICAD_DIFF::WxAnyToDiffValue( sourceValue, property );
+
+        if( value.GetType() == KICAD_DIFF::DIFF_VALUE::T::NONE )
+            return false;
+
+        *token = value.ToDisplayString( EDA_UNITS::MILS, schIUScale );
         return true;
     }
 

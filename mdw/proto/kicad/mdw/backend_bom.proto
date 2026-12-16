@@ -26,13 +26,14 @@
 
 syntax = "proto3";
 
-package kiapi.mdw;
+package kicad.mdw;
 
-import "workspace/workspace_types.proto";
+import "kicad/mdw/mdw_envelope.proto";
+import "kicad/mdw/types.proto";
 
 message BomLine
 {
-  kiapi.workspace.ItemRef part        = 1; // A CG_PARTS part; may name another source
+  kicad.mdw.ItemRef part        = 1; // A CG_PARTS part; may name another source
   string                  part_number = 2;
   repeated string         references  = 3; // Designators; may be empty
   double                  quantity    = 4;
@@ -52,6 +53,8 @@ message Bom
 // An item without a BOM answers WE_ITEM_NOT_FOUND
 message GetBomRequest
 {
+  option (capability_group) = CG_BOM;
+
   string item_id     = 1; // The project item
   string revision_id = 2;
 }

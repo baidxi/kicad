@@ -526,13 +526,44 @@ wxString SCH_ITEM::ResolveText( const wxString& aText, const SCH_SHEET_PATH* aPa
                 return label->ResolveTextVar( aPath, token, depth + 1 );
             };
 
+    std::function<bool( wxString* )> fieldPropertyResolver =
+            [&]( wxString* token ) -> bool
+            {
+                if( Type() != SCH_FIELD_T || !token->StartsWith( wxS( "PROPERTY." ) ) )
+                    return false;
+
+                wxString propertyName = token->AfterFirst( '.' );
+                wxString value;
+
+                if( GetCustomProperty( propertyName, value ) )
+                {
+                    *token = value;
+                    return true;
+                }
+
+                if( propertyName.Contains( wxS( "_" ) ) )
+                {
+                    propertyName.Replace( wxS( "_" ), wxS( " " ) );
+
+                    if( GetCustomProperty( propertyName, value ) )
+                    {
+                        *token = value;
+                        return true;
+                    }
+                }
+
+                return false;
+            };
+
     // Create a unified resolver that delegates to the appropriate resolver based on parent type
     std::function<bool( wxString* )> fieldResolver =
             [&]( wxString* token ) -> bool
             {
                 bool resolved = false;
 
-                if( m_parent && m_parent->Type() == LIB_SYMBOL_T )
+                if( fieldPropertyResolver( token ) )
+                    resolved = true;
+                else if( m_parent && m_parent->Type() == LIB_SYMBOL_T )
                     resolved = libSymbolResolver( token );
                 else if( m_parent && m_parent->Type() == SCH_SYMBOL_T )
                     resolved = symbolResolver( token );
@@ -551,6 +582,40 @@ wxString SCH_ITEM::ResolveText( const wxString& aText, const SCH_SHEET_PATH* aPa
             };
 
     return ResolveTextVars( aText, &fieldResolver, depth );
+}
+
+
+void SCH_ITEM::AppendCustomPropertyTextVars( wxArrayString* aVars ) const
+{
+    for( const auto& entry : GetCustomProperties() )
+    {
+        wxString token = entry.first;
+        token.Replace( wxS( " " ), wxS( "_" ) );
+        token = wxS( "PROPERTY." ) + token;
+
+        if( aVars->Index( token ) == wxNOT_FOUND )
+            aVars->push_back( token );
+    }
+}
+
+
+PROPERTY_BASE* SCH_ITEM::FindPropertyForTextVar( size_t aType,
+                                                 const std::vector<PROPERTY_BASE*>& aDynamicProperties,
+                                                 const wxString& aName )
+{
+    PROPERTY_MANAGER& propMgr = PROPERTY_MANAGER::Instance();
+    PROPERTY_BASE*    property = propMgr.GetProperty( aType, aName );
+
+    if( property )
+        return property;
+
+    for( PROPERTY_BASE* candidate : aDynamicProperties )
+    {
+        if( aName.CmpNoCase( candidate->Name() ) == 0 )
+            return candidate;
+    }
+
+    return nullptr;
 }
 
 

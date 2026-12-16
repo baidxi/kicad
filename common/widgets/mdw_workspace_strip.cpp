@@ -387,22 +387,26 @@ void MDW_WORKSPACE_STRIP::ShowSettings()
     PROJECT&                  project = m_frame->Prj();
     PROJECT_LOCAL_SETTINGS&   local = project.GetLocalSettings();
     const MDW_PROJECT_BINDING binding = project.GetProjectFile().WorkspaceBinding();
-    const wxString            username = MDW_CLIENT::BindsGitRemote( binding ) ? local.m_GitRepoUsername : wxString();
-    DIALOG_WORKSPACE_CONFIG   dlg( m_frame, m_projectPath, binding, username, local.m_GitSSHKey );
+    DIALOG_WORKSPACE_CONFIG   dlg( m_frame, m_projectPath, binding,
+                                   MDW_SETUP::ProjectAccount( project, binding.backend_id ), local.m_GitSSHKey );
 
     if( dlg.ShowModal() != wxID_OK )
         return;
 
-    // The session reopens on apply and signs in as whoever was typed here
+    // The session reopens on apply and signs in as whoever was typed here, to the server it was typed for
     MDW_SETUP::RememberProjectAccount( project, dlg.GetBinding(), dlg.GetUsername() );
 
+    // Kept when the dialog read no remote, so a binding that fails to apply and reverts keeps its pin
+    if( !dlg.GetLoginEndpoint().IsEmpty() )
+        local.m_WorkspaceLoginEndpoint = dlg.GetLoginEndpoint();
+
     // The key is the git remote's, so the project's own git operations take it too
-    if( std::optional<wxString> key = dlg.GetSSHKey(); key && MDW_CLIENT::BindsGitRemote( dlg.GetBinding() ) )
+    if( std::optional<wxString> key = dlg.GetSSHKey() )
     {
         local.m_GitSSHKey = *key;
 
-        if( !key->IsEmpty() && project.GetGitCommon() )
-            project.GetGitCommon()->SetSSHKey( *key );
+        if( std::shared_ptr<KIGIT_COMMON> git = project.GetGitCommon() )
+            git->ReplaceSSHKey( *key );
     }
 
     if( !ApplyWorkspaceBinding( project, m_projectPath, dlg.GetBinding() ) )
