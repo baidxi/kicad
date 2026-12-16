@@ -37,6 +37,7 @@
 #include <netlist_reader/pcb_netlist.h>
 #include <pcb_edit_frame.h>
 #include <pcb_marker.h>
+#include <project/project_file.h>
 #include <richio.h>
 #include <string_utils.h>
 #include <tool/tool_manager.h>
@@ -434,11 +435,29 @@ private:
             return true;
         }
 
-        wxFileName schematicPath( m_board->GetFileName() );
-        schematicPath.SetExt( FILEEXT::KiCadSchematicFileExtension );
+        wxFileName schematicPath;
+        wxString   topSheetPath;
 
-        if( !schematicPath.FileExists() )
-            schematicPath.SetExt( FILEEXT::LegacySchematicFileExtension );
+        if( PROJECT* project = m_board->GetProject() )
+        {
+            PROJECT_FILE& projectFile = project->GetProjectFile();
+            projectFile.EnsureDefaultBoardRegistered();
+
+            if( const BOARD_INFO* info = projectFile.FindBoard( m_board->GetFileName() ) )
+            {
+                topSheetPath = projectFile.GetBoardSchematicPath( *info );
+                schematicPath.Assign( topSheetPath );
+            }
+        }
+
+        if( schematicPath.GetFullPath().IsEmpty() )
+        {
+            schematicPath.Assign( m_board->GetFileName() );
+            schematicPath.SetExt( FILEEXT::KiCadSchematicFileExtension );
+
+            if( !schematicPath.FileExists() )
+                schematicPath.SetExt( FILEEXT::LegacySchematicFileExtension );
+        }
 
         if( !schematicPath.FileExists() )
         {
@@ -457,19 +476,30 @@ private:
             return false;
         }
 
-        auto netlister = GetKifaceService<KIFACE_NETLIST_SCHEMATIC_SERVICE>( eeschema );
+        std::string netlistStr;
+        bool        fetched = false;
 
-        if( !netlister )
+        if( !topSheetPath.IsEmpty() )
         {
-            m_state = TS_FAILED;
-            m_errorMessage = "could not load schematic editor for parity tests";
-            return false;
+            auto boardNetlister =
+                    GetKifaceService<KIFACE_NETLIST_SCHEMATIC_FOR_BOARD_SERVICE>( eeschema );
+
+            if( boardNetlister )
+            {
+                fetched = ( *boardNetlister )( schematicPath.GetFullPath(), topSheetPath,
+                                               netlistStr, kiway );
+            }
         }
 
-        std::string netlistStr;
+        if( !fetched )
+        {
+            auto netlister = GetKifaceService<KIFACE_NETLIST_SCHEMATIC_SERVICE>( eeschema );
 
-        if( !( *netlister )( schematicPath.GetFullPath(), netlistStr, kiway )
-            || netlistStr.empty() || netlistStr == MAIL_SCH_GET_NETLIST_CANCELLED )
+            if( netlister )
+                fetched = ( *netlister )( schematicPath.GetFullPath(), netlistStr, kiway );
+        }
+
+        if( !fetched || netlistStr.empty() || netlistStr == MAIL_SCH_GET_NETLIST_CANCELLED )
         {
             m_state = TS_FAILED;
             m_errorMessage = "could not fetch schematic netlist for parity tests";

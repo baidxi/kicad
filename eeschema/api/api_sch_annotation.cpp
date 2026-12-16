@@ -29,9 +29,26 @@
 #include <reporter.h>
 #include <richio.h>
 #include <sch_edit_frame.h>
+#include <sch_sheet_path.h>
 #include <sch_reference_list.h>
 #include <schematic.h>
 #include <tools/backannotate.h>
+
+
+void FormatSchematicNetlist( SCHEMATIC& aSchematic, KIWAY* aKiway, std::string& aNetlist,
+                             const SCH_SHEET_LIST* aExportSheets )
+{
+    NETLIST_EXPORTER_KICAD exporter( &aSchematic, aKiway );
+
+    if( aExportSheets )
+        exporter.SetExportSheetFilter( *aExportSheets );
+
+    STRING_FORMATTER formatter;
+
+    exporter.Format( &formatter, GNL_ALL | GNL_OPT_KICAD );
+
+    aNetlist = formatter.GetString();
+}
 
 
 bool CheckSchematicReadyForNetlist( SCHEMATIC& aSchematic, REPORTER& aReporter )
@@ -57,24 +74,14 @@ bool CheckSchematicReadyForNetlist( SCHEMATIC& aSchematic, REPORTER& aReporter )
 }
 
 
-void FormatSchematicNetlist( SCHEMATIC& aSchematic, KIWAY* aKiway, std::string& aNetlist )
-{
-    NETLIST_EXPORTER_KICAD exporter( &aSchematic, aKiway );
-    STRING_FORMATTER       formatter;
-
-    exporter.Format( &formatter, GNL_ALL | GNL_OPT_KICAD );
-
-    aNetlist = formatter.GetString();
-}
-
-
-bool GenerateSchematicNetlist( SCHEMATIC& aSchematic, KIWAY* aKiway, std::string& aNetlist, REPORTER& aReporter )
+bool GenerateSchematicNetlist( SCHEMATIC& aSchematic, KIWAY* aKiway, std::string& aNetlist,
+                               REPORTER& aReporter, const SCH_SHEET_LIST* aExportSheets )
 {
     if( !CheckSchematicReadyForNetlist( aSchematic, aReporter ) )
         return false;
 
     aSchematic.RebuildConnectivity();
-    FormatSchematicNetlist( aSchematic, aKiway, aNetlist );
+    FormatSchematicNetlist( aSchematic, aKiway, aNetlist, aExportSheets );
 
     return true;
 }

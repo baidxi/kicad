@@ -598,6 +598,12 @@ public:
     void InstallNetlistFrame();
 
     /**
+     * Return the absolute path of the top-level schematic associated with this board, or an
+     * empty string if the board has no associated schematic.
+     */
+    wxString GetAssociatedSchematicPath();
+
+    /**
      * @param aNetlist a #NETLIST owned by the caller.  This function fills it in.
      * @param aAnnotateMessage a message to be shown if annotation must be performed.  If empty,
      *                         annotation will be skipped.

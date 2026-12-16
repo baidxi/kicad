@@ -77,6 +77,14 @@ void KICAD_MANAGER_FRAME::doReCreateMenuBar()
 
     fileMenu->Add( KICAD_MANAGER_ACTIONS::newProject );
 
+    wxMenuItem* newPcbItem = fileMenu->Add( KICAD_MANAGER_ACTIONS::newPCB );
+    ACTION_CONDITIONS newPcbCond;
+    newPcbCond.Enable( [this]( const SELECTION& )
+    {
+        return IsProjectActive();
+    } );
+    RegisterUIUpdateHandler( newPcbItem->GetId(), newPcbCond );
+
     if( Pgm().GetCommonSettings() && Pgm().GetCommonSettings()->m_Git.enableGit )
         fileMenu->Add( KICAD_MANAGER_ACTIONS::newFromRepository );
 

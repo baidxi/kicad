@@ -227,8 +227,20 @@ bool SCH_EDIT_FRAME::OpenProjectFiles( const std::vector<wxString>& aFileSet, in
     PROF_TIMER openFiles( "OpenProjectFile" );
 #endif
 
-    wxFileName pro = fullFileName;
-    pro.SetExt( FILEEXT::ProjectFileExtension );
+    wxFileName pro;
+
+    // Top-level schematics registered in the active project share its project file, even when
+    // their file names do not match the project name.
+    if( !Kiface().IsSingle() && !Prj().GetProjectFullName().IsEmpty()
+        && Prj().GetProjectFile().FindTopLevelSheet( fullFileName ) )
+    {
+        pro.Assign( Prj().GetProjectFullName() );
+    }
+    else
+    {
+        pro = fullFileName;
+        pro.SetExt( FILEEXT::ProjectFileExtension );
+    }
 
     bool is_new = !wxFileName::IsFileReadable( fullFileName );
 

@@ -1480,6 +1480,51 @@ void SCH_EDIT_FRAME::SetContentModified( bool aModified )
 }
 
 
+static SCH_SHEET* currentTopLevelSheet( SCH_EDIT_FRAME* aFrame )
+{
+    const SCH_SHEET_PATH& path = aFrame->GetCurrentSheet();
+
+    if( path.empty() )
+        return nullptr;
+
+    size_t index = path.at( 0 )->IsVirtualRootSheet() ? 1 : 0;
+
+    if( index >= path.size() )
+        return nullptr;
+
+    return path.at( index );
+}
+
+
+static wxString associatedBoardForCurrentSheet( SCH_EDIT_FRAME* aFrame )
+{
+    SCH_SHEET* topSheet = currentTopLevelSheet( aFrame );
+
+    if( !topSheet )
+        return wxString();
+
+    wxString sheetFile = topSheet->GetScreen() ? topSheet->GetScreen()->GetFileName()
+                                               : topSheet->GetFileName();
+
+    PROJECT_FILE& projectFile = aFrame->Prj().GetProjectFile();
+    projectFile.EnsureDefaultBoardRegistered();
+
+    return projectFile.GetBoardPathForSchematic( topSheet->m_Uuid, sheetFile );
+}
+
+
+SCH_SHEET* SCH_EDIT_FRAME::GetCurrentTopLevelSheet()
+{
+    return currentTopLevelSheet( this );
+}
+
+
+wxString SCH_EDIT_FRAME::GetAssociatedBoardPath()
+{
+    return associatedBoardForCurrentSheet( this );
+}
+
+
 void SCH_EDIT_FRAME::OnUpdatePCB()
 {
     if( Kiface().IsSingle() )
@@ -1490,14 +1535,22 @@ void SCH_EDIT_FRAME::OnUpdatePCB()
         return;
     }
 
+    wxString boardPath = associatedBoardForCurrentSheet( this );
+
+    if( boardPath.IsEmpty() )
+    {
+        DisplayErrorMessage( this, _( "The current top-level schematic is not associated with a PCB. "
+                                      "Set the association in the PCB editor's Board Setup." ) );
+        return;
+    }
+
+    wxFileName    boardFn( boardPath );
     KIWAY_PLAYER* frame = Kiway().Player( FRAME_PCB_EDITOR, false );
     wxEventBlocker blocker( this );
+    bool          created = false;
 
     if( !frame )
     {
-        wxFileName fn = Prj().GetProjectFullName();
-        fn.SetExt( FILEEXT::PcbFileExtension );
-
         frame = Kiway().Player( FRAME_PCB_EDITOR, true );
 
         // If Kiway() cannot create the Pcbnew frame, it shows a error message, and
@@ -1505,7 +1558,23 @@ void SCH_EDIT_FRAME::OnUpdatePCB()
         if( !frame )
             return;
 
-        frame->OpenProjectFiles( std::vector<wxString>( 1, fn.GetFullPath() ) );
+        created = true;
+    }
+
+    wxFileName current;
+
+    if( !created )
+        current.Assign( frame->GetCurrentFileName() );
+
+    if( created || current.GetFullPath().IsEmpty() || !current.SameAs( boardFn ) )
+    {
+        if( !frame->OpenProjectFiles( std::vector<wxString>( 1, boardPath ) ) )
+        {
+            if( created )
+                frame->Destroy();
+
+            return;
+        }
     }
 
     if( !frame->IsVisible() )
@@ -1659,7 +1728,61 @@ void SCH_EDIT_FRAME::registerHistorySaver()
 
 void SCH_EDIT_FRAME::OnOpenPcbnew()
 {
-    // Use the project's board, not the active sheet's name, which may belong to another project.
+    if( !Kiface().IsSingle() )
+    {
+        wxString boardPath = associatedBoardForCurrentSheet( this );
+
+        if( boardPath.IsEmpty() )
+        {
+            DisplayErrorMessage( this, _( "The current top-level schematic is not associated with a PCB. "
+                                          "Set the association in the PCB editor's Board Setup." ) );
+            return;
+        }
+
+        wxFileName    boardFn( boardPath );
+        wxEventBlocker blocker( this );
+        KIWAY_PLAYER* frame = Kiway().Player( FRAME_PCB_EDITOR, false );
+        bool          created = false;
+
+        if( !frame )
+        {
+            frame = Kiway().Player( FRAME_PCB_EDITOR, true );
+
+            // frame can be null if the editor cannot be run.
+            if( !frame )
+                return;
+
+            created = true;
+        }
+
+        wxFileName current;
+
+        if( !created )
+            current.Assign( frame->GetCurrentFileName() );
+
+        if( created || current.GetFullPath().IsEmpty() || !current.SameAs( boardFn ) )
+        {
+            if( !frame->OpenProjectFiles( std::vector<wxString>( 1, boardPath ) ) )
+            {
+                if( created )
+                    frame->Destroy();
+
+                return;
+            }
+        }
+
+        if( !frame->IsVisible() )
+            frame->Show( true );
+
+        // On Windows, Raise() does not bring the window on screen, when iconized
+        if( frame->IsIconized() )
+            frame->Iconize( false );
+
+        frame->Raise();
+        return;
+    }
+
+    // Standalone mode has no project board registry
     wxString projectName = Prj().GetProjectFullName();
 
     wxFileName kicad_board =
@@ -1675,36 +1798,7 @@ void SCH_EDIT_FRAME::OnOpenPcbnew()
         if( !legacy_board.FileExists() || kicad_board.FileExists() )
             boardfn = kicad_board;
 
-        if( Kiface().IsSingle() )
-        {
-            ExecuteFile( PCBNEW_EXE, boardfn.GetFullPath() );
-        }
-        else
-        {
-            wxEventBlocker blocker(this);
-            KIWAY_PLAYER* frame = Kiway().Player( FRAME_PCB_EDITOR, false );
-
-            if( !frame )
-            {
-                frame = Kiway().Player( FRAME_PCB_EDITOR, true );
-
-                // frame can be null if Cvpcb cannot be run. No need to show a warning
-                // Kiway() generates the error messages
-                if( !frame )
-                    return;
-
-                frame->OpenProjectFiles( std::vector<wxString>( 1, boardfn.GetFullPath() ) );
-            }
-
-            if( !frame->IsVisible() )
-                frame->Show( true );
-
-            // On Windows, Raise() does not bring the window on screen, when iconized
-            if( frame->IsIconized() )
-                frame->Iconize( false );
-
-            frame->Raise();
-        }
+        ExecuteFile( PCBNEW_EXE, boardfn.GetFullPath() );
     }
     else
     {

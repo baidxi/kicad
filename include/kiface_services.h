@@ -78,6 +78,10 @@ using KIFACE_SYMBOLS_LOAD_PROGRESS_SERVICE =
 using KIFACE_NETLIST_SCHEMATIC_SERVICE =
         KIFACE_SERVICE<KIFACE_NETLIST_SCHEMATIC, bool (*)( const wxString&, std::string&, KIWAY* )>;
 
+using KIFACE_NETLIST_SCHEMATIC_FOR_BOARD_SERVICE =
+        KIFACE_SERVICE<KIFACE_NETLIST_SCHEMATIC_FOR_BOARD,
+                       bool (*)( const wxString&, const wxString&, std::string&, KIWAY* )>;
+
 using KIFACE_MERGE_DOCUMENT_SERVICE =
         KIFACE_SERVICE<KIFACE_MERGE_DOCUMENT, int (*)( int, const wxString&, const wxString&,
                                                        const wxString&, const wxString&, bool, bool,

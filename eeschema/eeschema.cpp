@@ -137,6 +137,68 @@ bool generateSchematicNetlist( const wxString& aFilename, std::string& aNetlist,
 }
 
 
+bool generateSchematicNetlistForBoard( const wxString& aFilename, const wxString& aTopLevelSheetFile,
+                                       std::string& aNetlist, KIWAY* aKiway )
+{
+    std::unique_ptr<SCHEMATIC> schematic( EESCHEMA_HELPERS::LoadSchematic( aFilename, false, false ) );
+
+    if( !schematic )
+        return false;
+
+    std::optional<SCH_SHEET_LIST> exportSheets;
+
+    if( !aTopLevelSheetFile.IsEmpty() )
+    {
+        wxFileName schematicDir( aFilename );
+        wxString   baseDir = schematicDir.GetPath();
+        wxFileName want( aTopLevelSheetFile );
+        bool       matched = false;
+
+        if( !want.IsAbsolute() )
+            want.MakeAbsolute( baseDir );
+
+        for( SCH_SHEET* topSheet : schematic->GetTopLevelSheets() )
+        {
+            if( !topSheet->GetScreen() )
+                continue;
+
+            wxFileName topFile( topSheet->GetScreen()->GetFileName() );
+
+            if( !topFile.IsAbsolute() )
+                topFile.MakeAbsolute( baseDir );
+
+            if( topFile.SameAs( want ) )
+            {
+                SCH_SHEET_LIST sheetList;
+                sheetList.BuildSheetList( topSheet, false );
+                exportSheets = sheetList;
+                matched = true;
+                break;
+            }
+        }
+
+        if( !matched )
+        {
+            // Fail closed instead of exporting every top-level schematic in the project.
+            aNetlist.clear();
+            return true;
+        }
+    }
+
+    NETLIST_EXPORTER_KICAD exporter( schematic.get(), aKiway );
+
+    if( exportSheets )
+        exporter.SetExportSheetFilter( *exportSheets );
+
+    STRING_FORMATTER formatter;
+
+    exporter.Format( &formatter, GNL_ALL | GNL_OPT_KICAD );
+    aNetlist = formatter.GetString();
+
+    return true;
+}
+
+
 /**
  * Return the project whose symbol libraries the kiface-level symbol services work with.
  */
@@ -680,6 +742,10 @@ static struct IFACE : public KIFACE_BASE, public UNITS_PROVIDER
         {
             case KIFACE_NETLIST_SCHEMATIC:
             return KifaceServiceAddress<KIFACE_NETLIST_SCHEMATIC_SERVICE>( &generateSchematicNetlist );
+
+            case KIFACE_NETLIST_SCHEMATIC_FOR_BOARD:
+            return KifaceServiceAddress<KIFACE_NETLIST_SCHEMATIC_FOR_BOARD_SERVICE>(
+                    &generateSchematicNetlistForBoard );
 
         case KIFACE_FILTER_FOOTPRINT_USERS:
             return KifaceServiceAddress<KIFACE_FILTER_FOOTPRINT_USERS_SERVICE>( &filterFootprintUsers );

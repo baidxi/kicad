@@ -49,6 +49,7 @@
 #include <pcb_marker.h>
 #include <confirm.h>
 #include <dialogs/dialog_page_settings.h>
+#include <eda_list_dialog.h>
 #include <dialogs/dialog_update_pcb.h>
 #include <dialogs/dialog_assign_netclass.h>
 #include <dialogs/dialog_footprint_fields_table.h>
@@ -904,6 +905,77 @@ int BOARD_EDITOR_CONTROL::RepairBoard( const TOOL_EVENT& aEvent )
 }
 
 
+int BOARD_EDITOR_CONTROL::SwitchBoard( const TOOL_EVENT& aEvent )
+{
+    if( Kiface().IsSingle() )
+        return 0;
+
+    PROJECT_FILE& projectFile = m_frame->Prj().GetProjectFile();
+    projectFile.EnsureDefaultBoardRegistered();
+
+    const std::vector<BOARD_INFO>& boards = projectFile.GetBoards();
+
+    if( boards.size() <= 1 )
+    {
+        DisplayInfoMessage( m_frame, _( "This project contains only one PCB." ), wxEmptyString );
+        return 0;
+    }
+
+    wxString    currentFile = m_frame->GetBoard()->GetFileName();
+    BOARD_INFO* currentBoard = projectFile.FindBoard( currentFile );
+
+    wxArrayString               headers;
+    std::vector<wxArrayString>  items;
+    std::vector<wxString>       paths;
+    wxString                    preselect;
+
+    headers.Add( _( "PCB" ) );
+    headers.Add( _( "File" ) );
+
+    for( const BOARD_INFO& board : boards )
+    {
+        wxString   path = projectFile.GetBoardFullPath( board );
+        wxFileName fn( path );
+        wxString   label = board.name;
+
+        if( label.IsEmpty() )
+            label = fn.GetName();
+
+        if( &board == currentBoard )
+        {
+            label += wxS( " " ) + _( "(current)" );
+            preselect = label;
+        }
+
+        wxArrayString row;
+        row.Add( label );
+        row.Add( fn.GetFullName() );
+        items.push_back( row );
+        paths.push_back( path );
+    }
+
+    EDA_LIST_DIALOG dlg( m_frame, _( "Switch PCB" ), headers, items, preselect, false );
+    dlg.HideFilter();
+    dlg.SetOKLabel( _( "Switch" ) );
+
+    if( dlg.ShowModal() != wxID_OK )
+        return 0;
+
+    long selection = dlg.GetSelection();
+
+    if( selection < 0 || selection >= static_cast<long>( paths.size() ) )
+        return 0;
+
+    wxFileName target( paths[selection] );
+
+    if( target.SameAs( wxFileName( currentFile ) ) )
+        return 0;
+
+    m_frame->OpenProjectFiles( std::vector<wxString>( 1, paths[selection] ) );
+    return 0;
+}
+
+
 int BOARD_EDITOR_CONTROL::UpdatePCBFromSchematic( const TOOL_EVENT& aEvent )
 {
     NETLIST netlist;
@@ -936,6 +1008,15 @@ int BOARD_EDITOR_CONTROL::UpdateSchematicFromPCB( const TOOL_EVENT& aEvent )
         return 0;
     }
 
+    wxString schematicPath = m_frame->GetAssociatedSchematicPath();
+
+    if( schematicPath.IsEmpty() || !wxFileName( schematicPath ).FileExists() )
+    {
+        DisplayErrorMessage( m_frame, _( "This board is not associated with a schematic. "
+                                         "Set the association in Board Setup." ) );
+        return 0;
+    }
+
     TOOL_EVENT dummy;
     ShowEeschema( dummy );
 
@@ -948,6 +1029,11 @@ int BOARD_EDITOR_CONTROL::UpdateSchematicFromPCB( const TOOL_EVENT& aEvent )
         if( wxWindow* blocking_win = frame->Kiway().GetBlockingDialog() )
             blocking_win->Close( true );
 
+        // Make sure the schematic frame shows the top-level sheet associated with this board
+        // before the back-annotation runs.
+        std::string navPayload = schematicPath.ToUTF8().data();
+        m_frame->Kiway().ExpressMail( FRAME_SCH, MAIL_SCH_NAVIGATE_TO_SHEET, navPayload, m_frame );
+
         m_frame->Kiway().ExpressMail( FRAME_SCH, MAIL_SCH_UPDATE, payload, m_frame );
     }
     return 0;
@@ -958,25 +1044,27 @@ int BOARD_EDITOR_CONTROL::ShowEeschema( const TOOL_EVENT& aEvent )
 {
     wxString        msg;
     PCB_EDIT_FRAME* boardFrame = m_frame;
-    PROJECT&        project = boardFrame->Prj();
-    wxFileName      schematic( project.GetProjectPath(), project.GetProjectName(),
-                               FILEEXT::KiCadSchematicFileExtension );
+    wxFileName      schematic( boardFrame->GetAssociatedSchematicPath() );
 
-    if( !schematic.FileExists() )
+    if( schematic.GetFullPath().IsEmpty() && Kiface().IsSingle() )
     {
-        wxFileName legacySchematic( project.GetProjectPath(), project.GetProjectName(),
-                                    FILEEXT::LegacySchematicFileExtension );
+        PROJECT& project = boardFrame->Prj();
+        schematic.Assign( project.GetProjectPath(), project.GetProjectName(),
+                          FILEEXT::KiCadSchematicFileExtension );
 
-        if( legacySchematic.FileExists() )
-        {
-            schematic = legacySchematic;
-        }
+        if( !schematic.FileExists() )
+            schematic.SetExt( FILEEXT::LegacySchematicFileExtension );
+    }
+
+    if( schematic.GetFullPath().IsEmpty() || !schematic.FileExists() )
+    {
+        if( schematic.GetFullPath().IsEmpty() )
+            msg = _( "This board is not associated with a schematic. Set the association in Board Setup." );
         else
-        {
             msg.Printf( _( "Schematic file '%s' not found." ), schematic.GetFullPath() );
-            DisplayErrorMessage( m_frame, msg );
-            return 0;
-        }
+
+        DisplayErrorMessage( m_frame, msg );
+        return 0;
     }
 
     if( Kiface().IsSingle() )
@@ -1027,6 +1115,12 @@ int BOARD_EDITOR_CONTROL::ShowEeschema( const TOOL_EVENT& aEvent )
                     }
 
                     frame->Raise();
+
+                    // Bring the associated top-level sheet to the front when the schematic editor
+                    // is already displaying a different board's sheets.
+                    std::string navPayload = schematic.GetFullPath().ToUTF8().data();
+                    boardFrame->Kiway().ExpressMail( FRAME_SCH, MAIL_SCH_NAVIGATE_TO_SHEET, navPayload,
+                                                     boardFrame );
                 } );
     }
 
@@ -2378,6 +2472,7 @@ void BOARD_EDITOR_CONTROL::setTransitions()
 {
     Go( &BOARD_EDITOR_CONTROL::New,                    ACTIONS::doNew.MakeEvent() );
     Go( &BOARD_EDITOR_CONTROL::Open,                   ACTIONS::open.MakeEvent() );
+    Go( &BOARD_EDITOR_CONTROL::SwitchBoard,            PCB_ACTIONS::switchBoard.MakeEvent() );
     Go( &BOARD_EDITOR_CONTROL::Save,                   ACTIONS::save.MakeEvent() );
     Go( &BOARD_EDITOR_CONTROL::ExportForOlderVersion, ACTIONS::exportForOlderVersion.MakeEvent() );
     Go( &BOARD_EDITOR_CONTROL::SaveAs,                 ACTIONS::saveAs.MakeEvent() );

@@ -37,6 +37,7 @@
 #include <connectivity/connectivity_data.h>
 #include <kiface_base.h>
 #include <kiway.h>
+#include <mail_type.h>
 #include <board_design_settings.h>
 #include <settings/color_settings.h>
 #include <pgm_base.h>
@@ -2723,6 +2724,45 @@ void PCB_EDIT_FRAME::FindNext( bool reverse )
 }
 
 
+wxString PCB_EDIT_FRAME::GetAssociatedSchematicPath()
+{
+    if( Kiface().IsSingle() )
+        return wxString();
+
+    PROJECT&      project = Prj();
+    PROJECT_FILE& projectFile = project.GetProjectFile();
+    projectFile.EnsureDefaultBoardRegistered();
+
+    if( BOARD* board = GetBoard() )
+    {
+        if( const BOARD_INFO* info = projectFile.FindBoard( board->GetFileName() ) )
+        {
+            wxString path = projectFile.GetBoardSchematicPath( *info );
+
+            if( !path.IsEmpty() )
+                return path;
+        }
+    }
+
+    // Legacy single-board projects may not have a schematic link recorded yet
+    if( projectFile.GetBoards().size() <= 1 && !project.GetProjectName().IsEmpty() )
+    {
+        wxFileName fn( project.GetProjectPath(), project.GetProjectName(),
+                       FILEEXT::KiCadSchematicFileExtension );
+
+        if( fn.FileExists() )
+            return fn.GetFullPath();
+
+        fn.SetExt( FILEEXT::LegacySchematicFileExtension );
+
+        if( fn.FileExists() )
+            return fn.GetFullPath();
+    }
+
+    return wxString();
+}
+
+
 int PCB_EDIT_FRAME::TestStandalone()
 {
     if( Kiface().IsSingle() )
@@ -2740,19 +2780,12 @@ int PCB_EDIT_FRAME::TestStandalone()
     if( !frame->IsShownOnScreen() )
     {
         wxEventBlocker blocker( this );
-        wxFileName fn( Prj().GetProjectPath(), Prj().GetProjectName(), FILEEXT::KiCadSchematicFileExtension );
+        wxFileName     fn( GetAssociatedSchematicPath() );
 
-        // Maybe the file hasn't been converted to the new s-expression file format so
-        // see if the legacy schematic file is still in play.
-        if( !fn.FileExists() )
+        if( fn.GetFullPath().IsEmpty() || !fn.FileExists() )
         {
-            fn.SetExt( FILEEXT::LegacySchematicFileExtension );
-
-            if( !fn.FileExists() )
-            {
-                DisplayErrorMessage( this, _( "The schematic for this board cannot be found." ) );
-                return -2;
-            }
+            DisplayErrorMessage( this, _( "The schematic for this board cannot be found." ) );
+            return -2;
         }
 
         frame->OpenProjectFiles( std::vector<wxString>( 1, fn.GetFullPath() ) );
@@ -2784,9 +2817,25 @@ bool PCB_EDIT_FRAME::FetchNetlistFromSchematic( NETLIST& aNetlist, const wxStrin
     if( standalone < 0 )      // Problem with Eeschema or the schematic
         return false;
 
+    if( !Kiface().IsSingle() && GetAssociatedSchematicPath().IsEmpty() )
+    {
+        DisplayErrorMessage( this, _( "This board is not associated with a schematic. "
+                                      "Set the association in Board Setup." ) );
+        return false;
+    }
+
     Raise();                // Show
 
-    std::string payload( aAnnotateMessage );
+    std::string payload;
+
+    if( !Kiface().IsSingle() && GetBoard() && !GetBoard()->GetFileName().IsEmpty() )
+    {
+        payload = MAIL_SCH_NETLIST_BOARD_TAG;
+        payload += GetBoard()->GetFileName().ToUTF8().data();
+        payload += '\n';
+    }
+
+    payload += aAnnotateMessage.ToUTF8().data();
 
     Kiway().ExpressMail( FRAME_SCH, MAIL_SCH_GET_NETLIST, payload, this );
 

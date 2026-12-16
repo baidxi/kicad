@@ -455,6 +455,7 @@ public:
 
     // Board editor control
     static TOOL_ACTION appendBoard;
+    static TOOL_ACTION switchBoard;
     static TOOL_ACTION rescueAutosave;
     static TOOL_ACTION openNonKicadBoard;
     static TOOL_ACTION exportFootprints;

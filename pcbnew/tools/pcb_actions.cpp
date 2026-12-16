@@ -1661,6 +1661,13 @@ TOOL_ACTION PCB_ACTIONS::appendBoard( TOOL_ACTION_ARGS()
         .Tooltip( _( "Open another board and append its contents to this board" ) )
         .Icon( BITMAPS::add_board ) );
 
+TOOL_ACTION PCB_ACTIONS::switchBoard( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.EditorControl.switchBoard" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Switch PCB..." ) )
+        .Tooltip( _( "Switch the PCB editor to another PCB in this project" ) )
+        .Icon( BITMAPS::new_board ) );
+
 TOOL_ACTION PCB_ACTIONS::rescueAutosave( TOOL_ACTION_ARGS()
         .Name( "pcbnew.EditorControl.rescueAutosave" )
         .Scope( AS_GLOBAL )

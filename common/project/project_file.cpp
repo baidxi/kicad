@@ -37,11 +37,12 @@
 #include <wx/filename.h>
 #include <wx/log.h>
 
+#include <algorithm>
 #include <set>
 
 
 ///! Update the schema version whenever a migration is required
-const int projectFileSchemaVersion = 4;
+const int projectFileSchemaVersion = 5;
 
 
 PROJECT_FILE::PROJECT_FILE( const wxString& aFullPath ) :
@@ -145,7 +146,7 @@ PROJECT_FILE::PROJECT_FILE( const wxString& aFullPath ) :
     m_params.emplace_back( new PARAM_LIST<TOP_LEVEL_SHEET_INFO>( "schematic.top_level_sheets",
             &m_topLevelSheets, {} ) );
 
-    m_params.emplace_back( new PARAM_LIST<FILE_INFO_PAIR>( "boards", &m_boards, {} ) );
+    m_params.emplace_back( new PARAM_LIST<BOARD_INFO>( "boards", &m_boards, {} ) );
 
     m_params.emplace_back( new PARAM_WXSTRING_MAP( "text_variables",
             &m_TextVars, {}, false, true /* array behavior, even though stored as a map */ ) );
@@ -408,6 +409,7 @@ PROJECT_FILE::PROJECT_FILE( const wxString& aFullPath ) :
     registerMigration( 1, 2, std::bind( &PROJECT_FILE::migrateSchema1To2, this ) );
     registerMigration( 2, 3, std::bind( &PROJECT_FILE::migrateSchema2To3, this ) );
     registerMigration( 3, 4, std::bind( &PROJECT_FILE::migrateSchema3To4, this ) );
+    registerMigration( 4, 5, std::bind( &PROJECT_FILE::migrateSchema4To5, this ) );
 }
 
 
@@ -457,6 +459,41 @@ bool PROJECT_FILE::migrateSchema3To4()
         Set( "schematic.bus_aliases", nlohmann::json() );
         m_wasMigrated = true;
     }
+
+    return true;
+}
+
+
+bool PROJECT_FILE::migrateSchema4To5()
+{
+    auto p( "/boards"_json_pointer );
+
+    if( !m_internals->contains( p ) || !m_internals->at( p ).is_array() )
+        return true;
+
+    bool             changed = false;
+    nlohmann::json& boards = m_internals->at( p );
+
+    for( nlohmann::json& entry : boards )
+    {
+        // Schema 4 stored boards as [uuid, filename] pairs written by the importer
+        if( entry.is_array() && entry.size() == 2 && entry[0].is_string() && entry[1].is_string() )
+        {
+            wxString uuid = wxString( entry[0].get<std::string>().c_str(), wxConvUTF8 );
+            wxString filename = wxString( entry[1].get<std::string>().c_str(), wxConvUTF8 );
+
+            BOARD_INFO info;
+            info.uuid = KIID( uuid );
+            info.filename = filename;
+            info.name = wxFileName( filename ).GetName();
+
+            entry = nlohmann::json( info );
+            changed = true;
+        }
+    }
+
+    if( changed )
+        m_wasMigrated = true;
 
     return true;
 }
@@ -979,6 +1016,10 @@ bool PROJECT_FILE::LoadFromFile( const wxString& aDirectory )
 
         // A first read, or one over a list never written, has nothing to differ from
         m_topLevelSheetsChanged = !previousSheets.empty() && m_topLevelSheets != previousSheets;
+
+        // Existing single-board projects have no board registry; keep their implicit
+        // project-named board available as a registered entry without touching the file yet.
+        EnsureDefaultBoardRegistered();
     }
 
     return success;
@@ -1082,6 +1123,15 @@ bool PROJECT_FILE::SaveAs( const wxString& aDirectory, const wxString& aFile )
             sheetInfo.name = aFile;
     }
 
+    for( BOARD_INFO& board : m_boards )
+    {
+        updatePath( board.filename );
+        updatePath( board.schematic_filename );
+
+        if( board.name == oldProjectName )
+            board.name = aFile;
+    }
+
     // If we're actually going ahead and doing the save, the flag that keeps code from doing the save
     // should be cleared at this point
     m_wasMigrated = false;
@@ -1090,6 +1140,296 @@ bool PROJECT_FILE::SaveAs( const wxString& aDirectory, const wxString& aFile )
     // so don't carry the previous flag
     SetReadOnly( false );
     return JSON_SETTINGS::SaveToFile( aDirectory, true );
+}
+
+
+BOARD_INFO* PROJECT_FILE::FindBoard( const wxString& aBoardFile )
+{
+    return const_cast<BOARD_INFO*>(
+            static_cast<const PROJECT_FILE*>( this )->FindBoard( aBoardFile ) );
+}
+
+
+const BOARD_INFO* PROJECT_FILE::FindBoard( const wxString& aBoardFile ) const
+{
+    wxString projectDir = m_project ? m_project->GetProjectPath() : wxString();
+
+    wxFileName search( aBoardFile );
+    if( !search.IsAbsolute() && !projectDir.IsEmpty() )
+        search.MakeAbsolute( projectDir );
+
+    for( const BOARD_INFO& board : m_boards )
+    {
+        wxFileName boardFn( board.filename );
+        if( !boardFn.IsAbsolute() && !projectDir.IsEmpty() )
+            boardFn.MakeAbsolute( projectDir );
+
+        if( boardFn.SameAs( search ) )
+            return &board;
+    }
+
+    return nullptr;
+}
+
+
+wxString PROJECT_FILE::GetBoardFullPath( const BOARD_INFO& aBoard ) const
+{
+    wxFileName fn( aBoard.filename );
+
+    if( !fn.IsAbsolute() && m_project )
+        fn.MakeAbsolute( m_project->GetProjectPath() );
+
+    return fn.GetFullPath();
+}
+
+
+const TOP_LEVEL_SHEET_INFO* PROJECT_FILE::FindTopLevelSheet( const wxString& aSchematicFile ) const
+{
+    wxString    projectDir = m_project ? m_project->GetProjectPath() : wxString();
+    wxFileName  search( aSchematicFile );
+
+    if( !search.IsAbsolute() && !projectDir.IsEmpty() )
+        search.MakeAbsolute( projectDir );
+
+    for( const TOP_LEVEL_SHEET_INFO& sheet : m_topLevelSheets )
+    {
+        wxFileName sheetFn( sheet.filename );
+
+        if( !sheetFn.IsAbsolute() && !projectDir.IsEmpty() )
+            sheetFn.MakeAbsolute( projectDir );
+
+        if( sheetFn.SameAs( search ) )
+            return &sheet;
+    }
+
+    return nullptr;
+}
+
+
+const TOP_LEVEL_SHEET_INFO* PROJECT_FILE::GetSchematicForBoard( const BOARD_INFO& aBoard ) const
+{
+    if( aBoard.schematic_uuid != niluuid )
+    {
+        for( const TOP_LEVEL_SHEET_INFO& sheet : m_topLevelSheets )
+        {
+            if( sheet.uuid == aBoard.schematic_uuid )
+                return &sheet;
+        }
+    }
+
+    if( !aBoard.schematic_filename.IsEmpty() )
+    {
+        wxString projectDir = m_project ? m_project->GetProjectPath() : wxString();
+
+        wxFileName search( aBoard.schematic_filename );
+        if( !search.IsAbsolute() && !projectDir.IsEmpty() )
+            search.MakeAbsolute( projectDir );
+
+        for( const TOP_LEVEL_SHEET_INFO& sheet : m_topLevelSheets )
+        {
+            wxFileName sheetFn( sheet.filename );
+            if( !sheetFn.IsAbsolute() && !projectDir.IsEmpty() )
+                sheetFn.MakeAbsolute( projectDir );
+
+            if( sheetFn.SameAs( search ) )
+                return &sheet;
+        }
+    }
+
+    return nullptr;
+}
+
+
+wxString PROJECT_FILE::GetBoardSchematicPath( const BOARD_INFO& aBoard ) const
+{
+    if( const TOP_LEVEL_SHEET_INFO* sheet = GetSchematicForBoard( aBoard ) )
+    {
+        wxFileName fn( sheet->filename );
+        if( !fn.IsAbsolute() && m_project )
+            fn.MakeAbsolute( m_project->GetProjectPath() );
+        return fn.GetFullPath();
+    }
+
+    if( !aBoard.schematic_filename.IsEmpty() )
+    {
+        wxFileName fn( aBoard.schematic_filename );
+        if( !fn.IsAbsolute() && m_project )
+            fn.MakeAbsolute( m_project->GetProjectPath() );
+        return fn.GetFullPath();
+    }
+
+    return wxString();
+}
+
+
+const BOARD_INFO* PROJECT_FILE::FindBoardForSchematic( const KIID& aSchematicUuid,
+                                                       const wxString& aSchematicFile,
+                                                       const KIID& aIgnoreBoardUuid ) const
+{
+    wxString projectDir = m_project ? m_project->GetProjectPath() : wxString();
+
+    wxFileName search;
+    if( !aSchematicFile.IsEmpty() )
+    {
+        search.Assign( aSchematicFile );
+        if( !search.IsAbsolute() && !projectDir.IsEmpty() )
+            search.MakeAbsolute( projectDir );
+    }
+
+    for( const BOARD_INFO& board : m_boards )
+    {
+        if( aIgnoreBoardUuid != niluuid && board.uuid == aIgnoreBoardUuid )
+            continue;
+
+        if( aSchematicUuid != niluuid && board.schematic_uuid == aSchematicUuid )
+            return &board;
+
+        if( !board.schematic_filename.IsEmpty() && search.IsOk() )
+        {
+            wxFileName boardSch( board.schematic_filename );
+            if( !boardSch.IsAbsolute() && !projectDir.IsEmpty() )
+                boardSch.MakeAbsolute( projectDir );
+
+            if( boardSch.SameAs( search ) )
+                return &board;
+        }
+    }
+
+    return nullptr;
+}
+
+
+wxString PROJECT_FILE::GetBoardPathForSchematic( const KIID& aSchematicUuid,
+                                                 const wxString& aSchematicFile ) const
+{
+    if( const BOARD_INFO* board = FindBoardForSchematic( aSchematicUuid, aSchematicFile ) )
+        return GetBoardFullPath( *board );
+
+    // Legacy single-board projects have no registered board entries
+    if( m_boards.empty() && m_project && !aSchematicFile.IsEmpty() )
+    {
+        BOARD_INFO legacy = GetDefaultBoard();
+        wxString   legacySch = GetBoardSchematicPath( legacy );
+        wxString   projectDir = m_project->GetProjectPath();
+
+        if( !legacySch.IsEmpty() )
+        {
+            wxFileName search( aSchematicFile );
+            if( !search.IsAbsolute() && !projectDir.IsEmpty() )
+                search.MakeAbsolute( projectDir );
+
+            wxFileName legacyFn( legacySch );
+            if( !legacyFn.IsAbsolute() && !projectDir.IsEmpty() )
+                legacyFn.MakeAbsolute( projectDir );
+
+            if( legacyFn.SameAs( search ) )
+                return GetBoardFullPath( legacy );
+        }
+    }
+
+    return wxString();
+}
+
+
+BOARD_INFO PROJECT_FILE::GetDefaultBoard() const
+{
+    if( !m_boards.empty() )
+    {
+        if( m_project )
+        {
+            wxString projectName = m_project->GetProjectName();
+
+            for( const BOARD_INFO& board : m_boards )
+            {
+                if( wxFileName( board.filename ).GetName().CmpNoCase( projectName ) == 0 )
+                    return board;
+            }
+        }
+
+        return m_boards.front();
+    }
+
+    BOARD_INFO board;
+
+    if( m_project )
+    {
+        wxString projectName = m_project->GetProjectName();
+        board.name = projectName;
+        board.filename = projectName + wxS( "." ) + FILEEXT::KiCadPcbFileExtension;
+        board.schematic_filename = projectName + wxS( "." ) + FILEEXT::KiCadSchematicFileExtension;
+    }
+
+    return board;
+}
+
+
+void PROJECT_FILE::EnsureDefaultBoardRegistered()
+{
+    if( !m_boards.empty() || !m_project )
+        return;
+
+    BOARD_INFO board = GetDefaultBoard();
+
+    if( board.filename.IsEmpty() )
+        return;
+
+    board.uuid = KIID();
+
+    // Link the default board to the project-named top-level schematic when one exists
+    if( m_topLevelSheets.size() == 1 )
+    {
+        board.schematic_uuid = m_topLevelSheets.front().uuid;
+        board.schematic_filename = m_topLevelSheets.front().filename;
+    }
+    else
+    {
+        wxString projectName = m_project->GetProjectName();
+
+        for( const TOP_LEVEL_SHEET_INFO& sheet : m_topLevelSheets )
+        {
+            if( wxFileName( sheet.filename ).GetName().CmpNoCase( projectName ) == 0 )
+            {
+                board.schematic_uuid = sheet.uuid;
+                board.schematic_filename = sheet.filename;
+                break;
+            }
+        }
+    }
+
+    m_boards.push_back( std::move( board ) );
+    Set( "boards", nlohmann::json( m_boards ) );
+}
+
+
+BOARD_INFO& PROJECT_FILE::AddBoard( const wxString& aName, const wxString& aFilename,
+                                    const KIID& aSchematicUuid,
+                                    const wxString& aSchematicFilename )
+{
+    BOARD_INFO board;
+    board.uuid = KIID();
+    board.name = aName;
+    board.filename = aFilename;
+    board.schematic_uuid = aSchematicUuid;
+    board.schematic_filename = aSchematicFilename;
+
+    m_boards.push_back( std::move( board ) );
+    return m_boards.back();
+}
+
+
+bool PROJECT_FILE::RemoveBoard( const KIID& aBoardUuid )
+{
+    auto it = std::find_if( m_boards.begin(), m_boards.end(),
+                            [&]( const BOARD_INFO& aBoard )
+                            {
+                                return aBoard.uuid == aBoardUuid;
+                            } );
+
+    if( it == m_boards.end() )
+        return false;
+
+    m_boards.erase( it );
+    return true;
 }
 
 
@@ -1140,4 +1480,59 @@ void from_json( const nlohmann::json& aJson, TOP_LEVEL_SHEET_INFO& aInfo )
 
     if( aJson.contains( "filename" ) )
         aInfo.filename = wxString( aJson["filename"].get<std::string>().c_str(), wxConvUTF8 );
+}
+
+
+void to_json( nlohmann::json& aJson, const BOARD_INFO& aInfo )
+{
+    aJson = nlohmann::json::object();
+    aJson["uuid"] = aInfo.uuid.AsString().ToUTF8();
+    aJson["name"] = aInfo.name.ToUTF8();
+    aJson["filename"] = aInfo.filename.ToUTF8();
+    aJson["schematic_uuid"] = aInfo.schematic_uuid.AsString().ToUTF8();
+    aJson["schematic_filename"] = aInfo.schematic_filename.ToUTF8();
+}
+
+
+void from_json( const nlohmann::json& aJson, BOARD_INFO& aInfo )
+{
+    aInfo = BOARD_INFO();
+
+    if( aJson.is_array() && aJson.size() == 2 )
+    {
+        // Schema 4 and earlier wrote boards as [uuid, filename] pairs
+        if( aJson[0].is_string() )
+            aInfo.uuid = KIID( wxString( aJson[0].get<std::string>().c_str(), wxConvUTF8 ) );
+
+        if( aJson[1].is_string() )
+        {
+            aInfo.filename = wxString( aJson[1].get<std::string>().c_str(), wxConvUTF8 );
+            aInfo.name = wxFileName( aInfo.filename ).GetName();
+        }
+
+        return;
+    }
+
+    wxCHECK( aJson.is_object(), /* void */ );
+
+    if( aJson.contains( "uuid" ) )
+        aInfo.uuid = KIID( wxString( aJson["uuid"].get<std::string>().c_str(), wxConvUTF8 ) );
+
+    if( aJson.contains( "name" ) )
+        aInfo.name = wxString( aJson["name"].get<std::string>().c_str(), wxConvUTF8 );
+
+    if( aJson.contains( "filename" ) )
+        aInfo.filename = wxString( aJson["filename"].get<std::string>().c_str(), wxConvUTF8 );
+
+    if( aJson.contains( "schematic_uuid" ) )
+    {
+        aInfo.schematic_uuid =
+                KIID( wxString( aJson["schematic_uuid"].get<std::string>().c_str(), wxConvUTF8 ) );
+    }
+
+    if( aJson.contains( "schematic_filename" ) )
+    {
+        aInfo.schematic_filename =
+                wxString( aJson["schematic_filename"].get<std::string>().c_str(), wxConvUTF8 );
+    }
 }

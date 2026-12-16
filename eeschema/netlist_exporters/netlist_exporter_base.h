@@ -111,6 +111,17 @@ public:
     virtual ~NETLIST_EXPORTER_BASE() = default;
 
     /**
+     * Restrict the exported netlist to the given sheet paths.  When unset, the full
+     * schematic hierarchy is exported.
+     */
+    void SetExportSheetFilter( const SCH_SHEET_LIST& aSheets ) { m_exportSheetFilter = aSheets; }
+
+    /**
+     * Remove any sheet path filter and export the full schematic hierarchy again.
+     */
+    void ClearExportSheetFilter() { m_exportSheetFilter.reset(); }
+
+    /**
      * Write to specified output file.
      */
     bool WriteNetlist( const wxString& aOutFileName, unsigned aNetlistOptions, REPORTER& aReporter );
@@ -176,6 +187,7 @@ protected:
     void rebuildConnectivity();
     std::optional<wxString> itemNetName( const SCH_ITEM& aItem, const SCH_SHEET_PATH& aPath ) const;
     SCH_SHEET_LIST m_exportSheets;
+    std::optional<SCH_SHEET_LIST> m_exportSheetFilter;
     std::vector<EXPORT_NET> m_exportNets;
     std::map<SCH_SHEET_PATH, std::unordered_map<KIID, wxString>> m_exportItemNets;
     unsigned m_connectivityDepth = 0;

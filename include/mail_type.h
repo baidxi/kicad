@@ -76,6 +76,13 @@ enum MAIL_T
 };
 
 /**
+ * Optional first line prefix of a #MAIL_SCH_GET_NETLIST request payload, followed by the
+ * absolute path of the board requesting the netlist and a newline.  The schematic editor
+ * restricts the exported netlist to the top-level schematic associated with that board.
+ */
+#define MAIL_SCH_NETLIST_BOARD_TAG "kicad-netlist-board:"
+
+/**
  * Reply payload for #MAIL_SCH_GET_NETLIST when the user deliberately aborts netlist
  * generation (for example, answering No to the duplicate-sheet-names prompt). The caller
  * treats this as a silent cancel, distinct from an unannotated schematic which echoes the

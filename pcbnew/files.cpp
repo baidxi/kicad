@@ -563,8 +563,21 @@ bool PCB_EDIT_FRAME::OpenProjectFiles( const std::vector<wxString>& aFileSet, in
         }
     }
 
-    wxFileName pro = fullFileName;
-    pro.SetExt( FILEEXT::ProjectFileExtension );
+    SETTINGS_MANAGER* mgr = GetSettingsManager();
+    wxFileName        pro;
+
+    // Boards registered in the active project share its project file, even when their file
+    // names do not match the project name.
+    if( !Kiface().IsSingle() && !mgr->Prj().GetProjectFullName().IsEmpty()
+        && mgr->Prj().GetProjectFile().FindBoard( fullFileName ) )
+    {
+        pro.Assign( mgr->Prj().GetProjectFullName() );
+    }
+    else
+    {
+        pro = fullFileName;
+        pro.SetExt( FILEEXT::ProjectFileExtension );
+    }
 
     bool is_new = !wxFileName::IsFileReadable( fullFileName );
 
@@ -613,8 +626,7 @@ bool PCB_EDIT_FRAME::OpenProjectFiles( const std::vector<wxString>& aFileSet, in
     // The calling code should know not to ask me here to change projects unless
     // it knows what consequences that will have on other KIFACEs running and using
     // this same PROJECT.  It can be very harmful if that calling code is stupid.
-    SETTINGS_MANAGER* mgr = GetSettingsManager();
-    bool              setProject;
+    bool setProject;
 
     if( Kiface().IsSingle() || !( aCtl & KICTL_NONKICAD_ONLY ) )
         setProject = pro.GetFullPath() != mgr->Prj().GetProjectFullName();
@@ -970,7 +982,12 @@ bool PCB_EDIT_FRAME::OpenProjectFiles( const std::vector<wxString>& aFileSet, in
     {
         wxString fname;
 
-        if( !previousBoardFileName.IsEmpty() && ( aCtl & KICTL_NONKICAD_ONLY ) && !setProject )
+        if( !is_new && !converted && !( aCtl & KICTL_NONKICAD_ONLY ) )
+        {
+            // Keep the file name of a regular KiCad board: projects may contain several boards
+            fname = fullFileName;
+        }
+        else if( !previousBoardFileName.IsEmpty() && ( aCtl & KICTL_NONKICAD_ONLY ) && !setProject )
         {
             fname = previousBoardFileName;
         }
@@ -1097,10 +1114,15 @@ bool PCB_EDIT_FRAME::SavePcbFile( const wxString& aFileName, bool addToHistory,
         return false;
     }
 
-    // TODO: these will break if we ever go multi-board
-    wxFileName projectFile( pcbFileName );
+    wxFileName projectFile;
     wxFileName rulesFile( pcbFileName );
     wxString   msg;
+
+    // A project may contain several boards sharing one project file
+    if( !Kiface().IsSingle() && !Prj().GetProjectFullName().IsEmpty() )
+        projectFile.Assign( Prj().GetProjectFullName() );
+    else
+        projectFile.Assign( pcbFileName );
 
     projectFile.SetExt( FILEEXT::ProjectFileExtension );
     rulesFile.SetExt( FILEEXT::DesignRulesFileExtension );

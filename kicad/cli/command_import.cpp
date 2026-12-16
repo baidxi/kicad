@@ -149,8 +149,18 @@ int CLI::IMPORT_COMMAND::doPerform( KIWAY& aKiway )
 
     bool haveBoard = false;
     bool haveSch = false;
-    std::vector<FILE_INFO_PAIR> boards;
+    std::vector<BOARD_INFO> boards;
     int  retCode = EXIT_CODES::SUCCESS;
+
+    auto addImportedBoard =
+            [&boards]( const wxFileName& aFile )
+            {
+                BOARD_INFO info;
+                info.uuid = KIID();
+                info.name = aFile.GetName();
+                info.filename = aFile.GetFullName();
+                boards.push_back( std::move( info ) );
+            };
 
     std::map<wxString, wxString> netNameMap;
     wxString boardInput;
@@ -214,7 +224,7 @@ int CLI::IMPORT_COMMAND::doPerform( KIWAY& aKiway )
                             break;
                         }
 
-                        boards.emplace_back( KIID(), outputFn.GetFullName() );
+                        addImportedBoard( outputFn );
                         haveBoard = true;
                     }
 
@@ -223,7 +233,7 @@ int CLI::IMPORT_COMMAND::doPerform( KIWAY& aKiway )
                 }
                 else
                 {
-                    boards.emplace_back( KIID(), boardFn.GetFullName() );
+                    addImportedBoard( boardFn );
                     haveBoard = true;
                     boardInput = input;
                 }
@@ -300,7 +310,7 @@ int CLI::IMPORT_COMMAND::doPerform( KIWAY& aKiway )
         // The schematic handler already registered any sheets; link the board here.
         if( haveBoard )
         {
-            std::vector<FILE_INFO_PAIR>& projectBoards = project->GetProjectFile().GetBoards();
+            std::vector<BOARD_INFO>& projectBoards = project->GetProjectFile().GetBoards();
             projectBoards = boards;
         }
 

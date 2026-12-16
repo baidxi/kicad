@@ -273,6 +273,7 @@ enum project_tree_ids
     ID_PROJECT_TXTEDIT = 8700, // Start well above wxIDs
     ID_PROJECT_SWITCH_TO_OTHER,
     ID_PROJECT_NEWDIR,
+    ID_PROJECT_NEW_PCB,
     ID_PROJECT_OPEN_DIR,
     ID_PROJECT_DELETE,
     ID_PROJECT_RENAME,
@@ -308,6 +309,7 @@ BEGIN_EVENT_TABLE( PROJECT_TREE_PANE, wxSashLayoutWindow )
     EVT_MENU( ID_PROJECT_TXTEDIT, PROJECT_TREE_PANE::onOpenSelectedFileWithTextEditor )
     EVT_MENU( ID_PROJECT_SWITCH_TO_OTHER, PROJECT_TREE_PANE::onSwitchToSelectedProject )
     EVT_MENU( ID_PROJECT_NEWDIR, PROJECT_TREE_PANE::onCreateNewDirectory )
+    EVT_MENU( ID_PROJECT_NEW_PCB, PROJECT_TREE_PANE::onCreateNewPCB )
     EVT_MENU( ID_PROJECT_OPEN_DIR, PROJECT_TREE_PANE::onOpenDirectory )
     EVT_MENU( ID_PROJECT_DELETE, PROJECT_TREE_PANE::onDeleteFile )
     EVT_MENU( ID_PROJECT_RENAME, PROJECT_TREE_PANE::onRenameFile )
@@ -447,6 +449,12 @@ void PROJECT_TREE_PANE::onOpenDirectory( wxCommandEvent& event )
 
         LaunchExternal( curr_dir );
     }
+}
+
+
+void PROJECT_TREE_PANE::onCreateNewPCB( wxCommandEvent& event )
+{
+    m_Parent->OnNewPCB();
 }
 
 
@@ -1038,6 +1046,7 @@ void PROJECT_TREE_PANE::showContextMenu()
     bool can_edit = true;
     bool can_rename = true;
     bool can_delete = true;
+    bool can_create_new_pcb = false;
     bool run_jobs = false;
 
     bool gitIntegrationDisabled = Prj().GetLocalSettings().m_GitIntegrationDisabled;
@@ -1091,6 +1100,7 @@ void PROJECT_TREE_PANE::showContextMenu()
             if( item->GetFileName() == m_Parent->GetProjectFileName() )
             {
                 can_switch_to_project = false;
+                can_create_new_pcb = selection.size() == 1;
             }
             else
             {
@@ -1146,6 +1156,13 @@ void PROJECT_TREE_PANE::showContextMenu()
     {
         KIUI::AddMenuItem( &popup_menu, ID_PROJECT_NEWDIR, _( "New Directory..." ),
                            _( "Create a New Directory" ), KiBitmapBundle( BITMAPS::directory ) );
+    }
+
+    if( can_create_new_pcb )
+    {
+        KIUI::AddMenuItem( &popup_menu, ID_PROJECT_NEW_PCB, _( "New PCB..." ),
+                           _( "Create a new PCB in this project" ),
+                           KiBitmapBundle( BITMAPS::new_board ) );
     }
 
     if( can_open_this_directory )
@@ -1421,9 +1438,58 @@ void PROJECT_TREE_PANE::onOpenSelectedFileWithTextEditor( wxCommandEvent& event 
 void PROJECT_TREE_PANE::onDeleteFile( wxCommandEvent& event )
 {
     std::vector<PROJECT_TREE_ITEM*> tree_data = GetSelectedData();
+    std::vector<wxString>           deletedPaths;
+
+    for( PROJECT_TREE_ITEM* item_data : tree_data )
+        deletedPaths.push_back( item_data->GetFileName() );
 
     for( PROJECT_TREE_ITEM* item_data : tree_data )
         item_data->Delete();
+
+    PROJECT_FILE& projectFile = Prj().GetProjectFile();
+    wxString      projectPath = Prj().GetProjectPath();
+    bool          changed = false;
+
+    auto absolutePath = [&]( const wxString& aPath ) -> wxFileName
+    {
+        wxFileName fn( aPath );
+
+        if( !fn.IsAbsolute() )
+            fn.MakeAbsolute( projectPath );
+
+        return fn;
+    };
+
+    for( const wxString& deletedPath : deletedPaths )
+    {
+        if( wxFileExists( deletedPath ) )
+            continue;
+
+        wxFileName deletedFn = absolutePath( deletedPath );
+
+        if( BOARD_INFO* board = projectFile.FindBoard( deletedPath ) )
+        {
+            KIID boardUuid = board->uuid;
+            projectFile.RemoveBoard( boardUuid );
+            changed = true;
+        }
+
+        for( BOARD_INFO& board : projectFile.GetBoards() )
+        {
+            if( board.schematic_filename.IsEmpty() )
+                continue;
+
+            if( absolutePath( board.schematic_filename ).SameAs( deletedFn ) )
+            {
+                board.schematic_uuid = niluuid;
+                board.schematic_filename.Clear();
+                changed = true;
+            }
+        }
+    }
+
+    if( changed )
+        Pgm().GetSettingsManager().SaveProject();
 }
 
 
@@ -1451,8 +1517,69 @@ void PROJECT_TREE_PANE::onRenameFile( wxCommandEvent& event )
     if( buffer.IsEmpty() )
         return; // empty file name not allowed
 
-    tree_data[0]->Rename( buffer, true );
-    m_isRenaming = true;
+    wxString oldPath = tree_data[0]->GetFileName();
+
+    if( tree_data[0]->Rename( buffer, true ) )
+    {
+        wxString projectPath = Prj().GetProjectPath();
+        wxFileName oldPathFn( oldPath );
+        wxFileName newPath( oldPath );
+        newPath.SetFullName( buffer );
+
+        if( !oldPathFn.IsAbsolute() )
+            oldPathFn.MakeAbsolute( projectPath );
+
+        if( !newPath.IsAbsolute() )
+            newPath.MakeAbsolute( projectPath );
+
+        wxFileName relativePath( newPath );
+        relativePath.MakeRelativeTo( projectPath );
+
+        PROJECT_FILE& projectFile = Prj().GetProjectFile();
+        bool          changed = false;
+
+        if( BOARD_INFO* board = projectFile.FindBoard( oldPath ) )
+        {
+            board->filename = relativePath.GetFullPath();
+            changed = true;
+        }
+
+        for( BOARD_INFO& board : projectFile.GetBoards() )
+        {
+            if( board.schematic_filename.IsEmpty() )
+                continue;
+
+            wxFileName boardSch( board.schematic_filename );
+
+            if( !boardSch.IsAbsolute() )
+                boardSch.MakeAbsolute( projectPath );
+
+            if( boardSch.SameAs( oldPathFn ) )
+            {
+                board.schematic_filename = relativePath.GetFullPath();
+                changed = true;
+            }
+        }
+
+        for( TOP_LEVEL_SHEET_INFO& sheet : projectFile.GetTopLevelSheets() )
+        {
+            wxFileName sheetFn( sheet.filename );
+
+            if( !sheetFn.IsAbsolute() )
+                sheetFn.MakeAbsolute( projectPath );
+
+            if( sheetFn.SameAs( oldPathFn ) )
+            {
+                sheet.filename = relativePath.GetFullPath();
+                changed = true;
+            }
+        }
+
+        if( changed )
+            Pgm().GetSettingsManager().SaveProject();
+
+        m_isRenaming = true;
+    }
 }
 
 

@@ -486,6 +486,18 @@ public:
 
     void SetCurrentSheet( const SCH_SHEET_PATH& aSheet );
 
+    /**
+     * Return the top-level sheet containing the currently displayed sheet (skipping the
+     * virtual root sheet), or nullptr when no sheet is loaded.
+     */
+    SCH_SHEET* GetCurrentTopLevelSheet();
+
+    /**
+     * Return the absolute path of the PCB associated with the current top-level schematic,
+     * or an empty string when it is not associated with any board.
+     */
+    wxString GetAssociatedBoardPath();
+
     void UpdateItem( EDA_ITEM* aItem, bool isAddOrDelete = false, bool aUpdateRtree = false ) override;
 
     /**

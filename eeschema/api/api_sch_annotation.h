@@ -30,13 +30,19 @@ class REPORTER;
 class SCHEMATIC;
 class SCH_CONTEXT;
 class SCH_EDIT_FRAME;
+class SCH_SHEET_LIST;
 
 bool CheckSchematicReadyForNetlist( SCHEMATIC& aSchematic, REPORTER& aReporter );
 
-void FormatSchematicNetlist( SCHEMATIC& aSchematic, KIWAY* aKiway, std::string& aNetlist );
+/**
+ * Format a netlist for the schematic.  When aExportSheets is provided, only those sheet
+ * paths and their contents are exported.
+ */
+void FormatSchematicNetlist( SCHEMATIC& aSchematic, KIWAY* aKiway, std::string& aNetlist,
+                             const SCH_SHEET_LIST* aExportSheets = nullptr );
 
 bool GenerateSchematicNetlist( SCHEMATIC& aSchematic, KIWAY* aKiway, std::string& aNetlist,
-                               REPORTER& aReporter );
+                               REPORTER& aReporter, const SCH_SHEET_LIST* aExportSheets = nullptr );
 
 bool ApplyBoardNetlistToSchematic( SCH_CONTEXT* aContext, SCH_EDIT_FRAME* aFrame,
                                    const std::string& aNetlist,

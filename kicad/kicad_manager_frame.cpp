@@ -38,6 +38,7 @@
 #include <dialogs/panel_kicad_launcher.h>
 #include <dialogs/panel_jobset.h>
 #include <dialogs/dialog_edit_cfg.h>
+#include <dialogs/dialog_new_pcb.h>
 #include <local_history.h>
 #include <widgets/wx_progress_reporters.h>
 #include <wx/msgdlg.h>
@@ -1284,7 +1285,10 @@ void KICAD_MANAGER_FRAME::CreateNewProject( const wxFileName& aProjectFileName, 
         SCRATCH_PROJECT scratch( *GetSettingsManager(), projectFn.GetFullPath() );
 
         if( scratch.IsValid() )
+        {
+            scratch.GetProject()->GetProjectFile().EnsureDefaultBoardRegistered();
             scratch.GetProject()->GetProjectFile().SaveToFile( projectFn.GetPath(), true );
+        }
     }
 
     // Create a "stub" for a schematic root sheet and a board if requested.
@@ -1352,6 +1356,106 @@ void KICAD_MANAGER_FRAME::CreateNewProject( const wxFileName& aProjectFileName, 
     settings->SaveToFile( Pgm().GetSettingsManager().GetPathForSettingsFile( settings ) );
 
     m_openSavedWindows = true;
+}
+
+
+void KICAD_MANAGER_FRAME::OnNewPCB()
+{
+    if( !IsProjectActive() )
+    {
+        DisplayInfoMessage( this, _( "Create (or open) a project to create a PCB." ), wxEmptyString );
+        return;
+    }
+
+    PROJECT_FILE& projectFile = Prj().GetProjectFile();
+
+    // Existing single-board projects get their implicit project-named board registered
+    projectFile.EnsureDefaultBoardRegistered();
+
+    std::vector<TOP_LEVEL_SHEET_INFO> sheets = projectFile.GetTopLevelSheets();
+
+    if( sheets.empty() )
+    {
+        wxString projectName = Prj().GetProjectName();
+
+        TOP_LEVEL_SHEET_INFO defaultSheet;
+        defaultSheet.uuid = niluuid;
+        defaultSheet.name = projectName;
+        defaultSheet.filename = projectName + wxS( "." ) + FILEEXT::KiCadSchematicFileExtension;
+        sheets.push_back( std::move( defaultSheet ) );
+    }
+
+    std::vector<BOARD_INFO> existingBoards = projectFile.GetBoards();
+
+    DIALOG_NEW_PCB dlg( this, Prj().GetProjectPath(), sheets, existingBoards );
+
+    if( dlg.ShowModal() != wxID_OK )
+        return;
+
+    wxString boardPath = CreateNewBoard( dlg.GetBoardName(), dlg.GetSelectedSchematic() );
+
+    if( boardPath.IsEmpty() )
+        return;
+
+    RefreshProjectTree();
+    OpenProjectTreeFile( boardPath );
+}
+
+
+wxString KICAD_MANAGER_FRAME::CreateNewBoard( const wxString& aBoardName,
+                                              const TOP_LEVEL_SHEET_INFO* aSchematic )
+{
+    if( !IsProjectActive() || Prj().IsReadOnly() )
+        return wxString();
+
+    wxFileName boardFn( Prj().GetProjectPath(), aBoardName, FILEEXT::KiCadPcbFileExtension );
+    wxString   boardFullPath = boardFn.GetFullPath();
+
+    if( boardFn.FileExists() )
+    {
+        DisplayErrorMessage( this, wxString::Format( _( "Board file '%s' already exists." ),
+                                                    boardFn.GetFullPath() ) );
+        return wxString();
+    }
+
+    wxString stub = wxString::Format(
+            "(kicad_pcb (version %d) (generator \"pcbnew\") (generator_version \"%s\")\n)",
+            SEXPR_BOARD_FILE_VERSION, GetMajorMinorVersion() );
+
+    {
+        wxFFile file( boardFullPath, "wb" );
+
+        if( !file.IsOpened() || !file.Write( stub ) )
+        {
+            DisplayErrorMessage( this, wxString::Format( _( "Could not create board file '%s'." ),
+                                                        boardFullPath ) );
+            return wxString();
+        }
+    }
+
+    PROJECT_FILE& projectFile = Prj().GetProjectFile();
+    KIID          schematicUuid = niluuid;
+    wxString      schematicFile;
+
+    if( aSchematic )
+    {
+        schematicUuid = aSchematic->uuid;
+        schematicFile = aSchematic->filename;
+    }
+
+    BOARD_INFO& board = projectFile.AddBoard( aBoardName, boardFn.GetFullName(),
+                                              schematicUuid, schematicFile );
+    KIID        boardUuid = board.uuid;
+
+    if( !GetSettingsManager()->SaveProject() )
+    {
+        projectFile.RemoveBoard( boardUuid );
+        wxRemoveFile( boardFullPath );
+        DisplayErrorMessage( this, _( "Could not save the project file." ) );
+        return wxString();
+    }
+
+    return boardFullPath;
 }
 
 
@@ -1953,13 +2057,25 @@ void KICAD_MANAGER_FRAME::OpenProjectTreeFile( const wxString& aPath, TREE_FILE_
 
     case TREE_FILE_TYPE::LEGACY_PCB:
     case TREE_FILE_TYPE::SEXPR_PCB:
+    {
+        PROJECT_FILE& projectFile = Prj().GetProjectFile();
+
+        // Registered boards open inside the current project's PCB editor, switching the
+        // single editor window to the requested board.
+        bool isProjectBoard = projectFile.FindBoard( fullFileName ) != nullptr;
+
+        // Legacy single-board projects may not have a registered entry yet
+        if( !isProjectBoard && projectFile.GetBoards().empty() )
+            isProjectBoard = ( fullFileName == PcbFileName() || fullFileName == PcbLegacyFileName() );
+
         // Boards not part of the project are opened in a separate process.
-        if( fullFileName == PcbFileName() || fullFileName == PcbLegacyFileName() )
-            toolMgr->RunAction( KICAD_MANAGER_ACTIONS::editPCB );
+        if( isProjectBoard )
+            toolMgr->RunAction<wxString*>( KICAD_MANAGER_ACTIONS::editBoard, &fullFileName );
         else
             toolMgr->RunAction<wxString*>( KICAD_MANAGER_ACTIONS::editOtherPCB, &fullFileName );
 
         break;
+    }
 
     case TREE_FILE_TYPE::GERBER:
     case TREE_FILE_TYPE::GERBER_JOB_FILE:

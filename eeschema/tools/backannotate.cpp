@@ -275,7 +275,22 @@ bool BACK_ANNOTATE::BackAnnotateSymbols( const std::string& aNetlist )
 
     getPcbModulesFromString( aNetlist );
 
-    SCH_SHEET_LIST sheets = m_context->GetSchematic()->Hierarchy();
+    // Only back-annotate the hierarchy of the schematic sheet associated with the active PCB.
+    // Other top-level schematics in a multi-board project must not be considered or modified.
+    SCH_SHEET_LIST sheets;
+
+    if( m_frame && !Kiface().IsSingle() )
+    {
+        if( SCH_SHEET* topSheet = m_frame->GetCurrentTopLevelSheet() )
+            sheets.BuildSheetList( topSheet, false );
+        else
+            sheets = m_context->GetSchematic()->Hierarchy();
+    }
+    else
+    {
+        sheets = m_context->GetSchematic()->Hierarchy();
+    }
+
     sheets.GetSymbols( m_refs, SYMBOL_FILTER_NON_POWER );
     sheets.GetMultiUnitSymbols( m_multiUnitsRefs, SYMBOL_FILTER_NON_POWER );
 
@@ -300,15 +315,48 @@ bool BACK_ANNOTATE::FetchNetlistFromPCB( std::string& aNetlist )
         return false;
     }
 
+    wxString boardPath = m_frame->GetAssociatedBoardPath();
+
+    if( boardPath.IsEmpty() )
+    {
+        DisplayErrorMessage( m_frame, _( "The current top-level schematic is not associated with a PCB. "
+                                         "Set the association in the PCB editor's Board Setup." ) );
+        return false;
+    }
+
+    wxFileName boardFile( boardPath );
+
+    if( !boardFile.FileExists() )
+    {
+        DisplayErrorMessage( m_frame, wxString::Format( _( "Board file '%s' not found." ),
+                                                       boardFile.GetFullPath() ) );
+        return false;
+    }
+
     KIWAY_PLAYER* frame = m_frame->Kiway().Player( FRAME_PCB_EDITOR, false );
 
     if( !frame )
     {
-        wxFileName fn( m_frame->Prj().GetProjectFullName() );
-        fn.SetExt( FILEEXT::PcbFileExtension );
-
         frame = m_frame->Kiway().Player( FRAME_PCB_EDITOR, true );
-        frame->OpenProjectFiles( std::vector<wxString>( 1, fn.GetFullPath() ) );
+
+        if( !frame )
+            return false;
+
+        if( !frame->OpenProjectFiles( std::vector<wxString>( 1, boardFile.GetFullPath() ) ) )
+            return false;
+    }
+    else
+    {
+        wxFileName current;
+
+        if( !frame->GetCurrentFileName().IsEmpty() )
+            current.Assign( frame->GetCurrentFileName() );
+
+        if( current.GetFullPath().IsEmpty() || !current.SameAs( boardFile ) )
+        {
+            if( !frame->OpenProjectFiles( std::vector<wxString>( 1, boardFile.GetFullPath() ) ) )
+                return false;
+        }
     }
 
     m_frame->Kiway().ExpressMail( FRAME_PCB_EDITOR, MAIL_PCB_GET_NETLIST, aNetlist );

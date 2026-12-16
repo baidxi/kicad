@@ -533,7 +533,7 @@ BOOST_AUTO_TEST_CASE( AliasMigrationPreservesNonemptyDefinitions )
     BOOST_REQUIRE( project.SaveToFile( wxString( m_tempDir.string() ), true ) );
     std::ifstream input( projectPath );
     const nlohmann::json saved = nlohmann::json::parse( input );
-    BOOST_CHECK_EQUAL( saved["meta"]["version"].get<int>(), 4 );
+    BOOST_CHECK_EQUAL( saved["meta"]["version"].get<int>(), 5 );
     BOOST_CHECK( saved["schematic"]["bus_aliases"] == aliases );
 }
 
@@ -909,6 +909,278 @@ BOOST_AUTO_TEST_CASE( FailedRebindKeepsCheckouts, *boost::unit_test::preconditio
         BOOST_CHECK_EQUAL( manager.Prj().GetLocalSettings().GetWorkspaceItemId( schematic ), item );
         BOOST_CHECK_EQUAL( MDW_SAVE_GUARD::CheckinBase( manager.Prj(), schematic, item ), wxS( "7001" ) );
     }
+}
+
+
+/**
+ * Test that schema 4 boards written as [uuid, filename] pairs load as BOARD_INFO entries.
+ */
+BOOST_AUTO_TEST_CASE( LegacyBoardPairsMigrateToBoardInfo )
+{
+    fs::path projectDir = m_tempDir / "legacy_boards";
+    fs::create_directories( projectDir );
+
+    std::string proContent = R"({
+        "meta": {
+            "filename": "legacy_boards.kicad_pro",
+            "version": 4
+        },
+        "boards": [
+            [ "12345678-1234-1234-1234-123456789abc", "legacy.kicad_pcb" ]
+        ]
+    })";
+
+    fs::path proPath = projectDir / "legacy_boards.kicad_pro";
+    std::ofstream( proPath ) << proContent;
+
+    SETTINGS_MANAGER manager;
+    BOOST_REQUIRE( manager.LoadProject( wxString( proPath.string() ) ) );
+
+    PROJECT_FILE& projectFile = manager.Prj().GetProjectFile();
+    const std::vector<BOARD_INFO>& boards = projectFile.GetBoards();
+
+    BOOST_REQUIRE_EQUAL( boards.size(), 1 );
+    BOOST_CHECK_EQUAL( boards[0].filename, wxS( "legacy.kicad_pcb" ) );
+    BOOST_CHECK_EQUAL( boards[0].name, wxS( "legacy" ) );
+    BOOST_CHECK_EQUAL( boards[0].uuid.AsString(), wxS( "12345678-1234-1234-1234-123456789abc" ) );
+}
+
+
+/**
+ * Test that a project with no board registry gets its implicit project-named board.
+ */
+BOOST_AUTO_TEST_CASE( EmptyBoardRegistryGetsDefaultBoard )
+{
+    fs::path projectDir = m_tempDir / "single_board";
+    fs::create_directories( projectDir );
+
+    std::string proContent = R"({
+        "meta": {
+            "filename": "single_board.kicad_pro",
+            "version": 4
+        }
+    })";
+
+    fs::path proPath = projectDir / "single_board.kicad_pro";
+    std::ofstream( proPath ) << proContent;
+
+    SETTINGS_MANAGER manager;
+    BOOST_REQUIRE( manager.LoadProject( wxString( proPath.string() ) ) );
+
+    PROJECT_FILE& projectFile = manager.Prj().GetProjectFile();
+    const std::vector<BOARD_INFO>& boards = projectFile.GetBoards();
+
+    BOOST_REQUIRE_EQUAL( boards.size(), 1 );
+    BOOST_CHECK_EQUAL( boards[0].filename, wxS( "single_board.kicad_pcb" ) );
+    BOOST_CHECK_EQUAL( boards[0].schematic_filename, wxS( "single_board.kicad_sch" ) );
+    BOOST_CHECK_EQUAL( projectFile.GetDefaultBoard().filename, wxS( "single_board.kicad_pcb" ) );
+}
+
+
+/**
+ * Test that the implicit default board is bound to the project-named default schematic even
+ * when the project has other top-level schematics.
+ */
+BOOST_AUTO_TEST_CASE( DefaultBoardBindsToDefaultSchematic )
+{
+    fs::path projectDir = m_tempDir / "default_bind";
+    fs::create_directories( projectDir );
+
+    std::string proContent = R"({
+        "meta": {
+            "filename": "default_bind.kicad_pro",
+            "version": 4
+        },
+        "schematic": {
+            "top_level_sheets": [
+                {
+                    "uuid": "11111111-1111-1111-1111-111111111111",
+                    "name": "Other",
+                    "filename": "other.kicad_sch"
+                },
+                {
+                    "uuid": "22222222-2222-2222-2222-222222222222",
+                    "name": "Default",
+                    "filename": "default_bind.kicad_sch"
+                }
+            ]
+        }
+    })";
+
+    fs::path proPath = projectDir / "default_bind.kicad_pro";
+    std::ofstream( proPath ) << proContent;
+
+    SETTINGS_MANAGER manager;
+    BOOST_REQUIRE( manager.LoadProject( wxString( proPath.string() ) ) );
+
+    PROJECT_FILE& projectFile = manager.Prj().GetProjectFile();
+    BOARD_INFO    defaultBoard = projectFile.GetDefaultBoard();
+
+    BOOST_CHECK_EQUAL( defaultBoard.filename, wxS( "default_bind.kicad_pcb" ) );
+    BOOST_CHECK_EQUAL( defaultBoard.schematic_uuid.AsString(),
+                       wxS( "22222222-2222-2222-2222-222222222222" ) );
+    BOOST_CHECK_EQUAL( defaultBoard.schematic_filename, wxS( "default_bind.kicad_sch" ) );
+
+    const BOARD_INFO* owner =
+            projectFile.FindBoardForSchematic( defaultBoard.schematic_uuid, defaultBoard.schematic_filename );
+    BOOST_REQUIRE( owner );
+    BOOST_CHECK_EQUAL( owner->filename, wxS( "default_bind.kicad_pcb" ) );
+}
+
+
+/**
+ * Test board lookup, schematic association and reverse lookup for a multi-board project.
+ */
+BOOST_AUTO_TEST_CASE( BoardSchematicAssociationLookup )
+{
+    fs::path projectDir = m_tempDir / "multi_board";
+    fs::create_directories( projectDir );
+
+    std::string proContent = R"({
+        "meta": {
+            "filename": "multi_board.kicad_pro",
+            "version": 5
+        },
+        "schematic": {
+            "top_level_sheets": [
+                {
+                    "uuid": "11111111-1111-1111-1111-111111111111",
+                    "name": "Main",
+                    "filename": "main.kicad_sch"
+                },
+                {
+                    "uuid": "22222222-2222-2222-2222-222222222222",
+                    "name": "Interface",
+                    "filename": "interface.kicad_sch"
+                }
+            ]
+        },
+        "boards": [
+            {
+                "uuid": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+                "name": "Main",
+                "filename": "main.kicad_pcb",
+                "schematic_uuid": "11111111-1111-1111-1111-111111111111",
+                "schematic_filename": "main.kicad_sch"
+            },
+            {
+                "uuid": "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+                "name": "Interface",
+                "filename": "interface.kicad_pcb",
+                "schematic_uuid": "22222222-2222-2222-2222-222222222222",
+                "schematic_filename": "interface.kicad_sch"
+            }
+        ]
+    })";
+
+    fs::path proPath = projectDir / "multi_board.kicad_pro";
+    std::ofstream( proPath ) << proContent;
+
+    SETTINGS_MANAGER manager;
+    BOOST_REQUIRE( manager.LoadProject( wxString( proPath.string() ) ) );
+
+    PROJECT_FILE& projectFile = manager.Prj().GetProjectFile();
+    const wxString projectPath = wxString( projectDir.string() );
+
+    BOARD_INFO* interfaceBoard = projectFile.FindBoard( wxS( "interface.kicad_pcb" ) );
+    BOOST_REQUIRE( interfaceBoard );
+    BOOST_CHECK_EQUAL( interfaceBoard->name, wxS( "Interface" ) );
+
+    wxString interfaceSch = projectFile.GetBoardSchematicPath( *interfaceBoard );
+    BOOST_CHECK_EQUAL( interfaceSch, wxFileName( projectPath, wxS( "interface.kicad_sch" ) ).GetFullPath() );
+
+    const TOP_LEVEL_SHEET_INFO* interfaceSheet =
+            projectFile.FindTopLevelSheet( wxS( "interface.kicad_sch" ) );
+    BOOST_REQUIRE( interfaceSheet );
+    BOOST_CHECK_EQUAL( interfaceSheet->uuid.AsString(),
+                       wxS( "22222222-2222-2222-2222-222222222222" ) );
+
+    KIID interfaceSheetUuid( wxS( "22222222-2222-2222-2222-222222222222" ) );
+    const BOARD_INFO* found = projectFile.FindBoardForSchematic( interfaceSheetUuid,
+                                                                 wxS( "interface.kicad_sch" ) );
+    BOOST_REQUIRE( found );
+    BOOST_CHECK_EQUAL( found->name, wxS( "Interface" ) );
+
+    // Ignoring the owning board finds no conflicting assignment
+    BOOST_CHECK( !projectFile.FindBoardForSchematic( interfaceSheetUuid,
+                                                     wxS( "interface.kicad_sch" ),
+                                                     interfaceBoard->uuid ) );
+
+    // A different schematic still resolves to its own board
+    KIID mainSheetUuid( wxS( "11111111-1111-1111-1111-111111111111" ) );
+    const BOARD_INFO* mainBoard = projectFile.FindBoardForSchematic( mainSheetUuid,
+                                                                     wxS( "main.kicad_sch" ),
+                                                                     interfaceBoard->uuid );
+    BOOST_REQUIRE( mainBoard );
+    BOOST_CHECK_EQUAL( mainBoard->name, wxS( "Main" ) );
+
+    wxString mainBoardPath = projectFile.GetBoardPathForSchematic( mainSheetUuid,
+                                                                   wxS( "main.kicad_sch" ) );
+    BOOST_CHECK_EQUAL( mainBoardPath, wxFileName( projectPath, wxS( "main.kicad_pcb" ) ).GetFullPath() );
+}
+
+
+/**
+ * Test adding and removing board registry entries.
+ */
+BOOST_AUTO_TEST_CASE( BoardRegistryAddRemove )
+{
+    PROJECT_FILE projectFile( wxString( ( m_tempDir / "add_remove.kicad_pro" ).string() ) );
+
+    KIID schematicUuid;
+    BOARD_INFO& added = projectFile.AddBoard( wxS( "Interface" ), wxS( "interface.kicad_pcb" ),
+                                              schematicUuid, wxS( "interface.kicad_sch" ) );
+    KIID addedUuid = added.uuid;
+
+    BOOST_CHECK( added.uuid != niluuid );
+    BOOST_CHECK_EQUAL( projectFile.GetBoards().size(), 1 );
+
+    BOARD_INFO* found = projectFile.FindBoard( wxS( "interface.kicad_pcb" ) );
+    BOOST_REQUIRE( found );
+    BOOST_CHECK_EQUAL( found->name, wxS( "Interface" ) );
+    BOOST_CHECK( found->schematic_uuid == schematicUuid );
+
+    BOOST_CHECK( projectFile.RemoveBoard( addedUuid ) );
+    BOOST_CHECK( !projectFile.RemoveBoard( addedUuid ) );
+    BOOST_CHECK( projectFile.GetBoards().empty() );
+}
+
+
+/**
+ * Test that SaveAs updates project-named board entries and keeps custom ones.
+ */
+BOOST_AUTO_TEST_CASE( SaveAsUpdatesBoardEntries )
+{
+    fs::path oldProjectDir = m_tempDir / "old_board_project";
+    fs::path newProjectDir = m_tempDir / "new_board_project";
+    fs::create_directories( oldProjectDir );
+    fs::create_directories( newProjectDir );
+
+    wxString oldProjectPath = wxString( oldProjectDir.string() ) + wxFileName::GetPathSeparator()
+                              + wxS( "old_board_project." ) + FILEEXT::ProjectFileExtension;
+
+    PROJECT_FILE projectFile( oldProjectPath );
+
+    KIID schematicUuid;
+
+    projectFile.AddBoard( wxS( "old_board_project" ), wxS( "old_board_project.kicad_pcb" ),
+                          schematicUuid, wxS( "old_board_project.kicad_sch" ) );
+    projectFile.AddBoard( wxS( "Interface" ), wxS( "interface.kicad_pcb" ),
+                          KIID(), wxS( "interface.kicad_sch" ) );
+
+    BOOST_REQUIRE( projectFile.SaveAs( wxString( newProjectDir.string() ),
+                                       wxS( "new_board_project" ) ) );
+
+    const std::vector<BOARD_INFO>& boards = projectFile.GetBoards();
+    BOOST_REQUIRE_EQUAL( boards.size(), 2 );
+
+    BOOST_CHECK_EQUAL( boards[0].name, wxS( "new_board_project" ) );
+    BOOST_CHECK_EQUAL( boards[0].filename, wxS( "new_board_project.kicad_pcb" ) );
+    BOOST_CHECK_EQUAL( boards[0].schematic_filename, wxS( "new_board_project.kicad_sch" ) );
+
+    BOOST_CHECK_EQUAL( boards[1].name, wxS( "Interface" ) );
+    BOOST_CHECK_EQUAL( boards[1].filename, wxS( "interface.kicad_pcb" ) );
+    BOOST_CHECK_EQUAL( boards[1].schematic_filename, wxS( "interface.kicad_sch" ) );
 }
 
 

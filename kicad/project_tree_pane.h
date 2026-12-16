@@ -163,6 +163,11 @@ private:
     void onCreateNewDirectory( wxCommandEvent& event );
 
     /**
+     * Creates a new PCB in the current project
+     */
+    void onCreateNewPCB( wxCommandEvent& event );
+
+    /**
      * Switch to a other project selected from the tree project (by selecting an other .pro
      * file inside the current project folder)
      */

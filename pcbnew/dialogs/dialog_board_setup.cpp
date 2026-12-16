@@ -36,6 +36,7 @@
 #include <pcb_io/pcb_io.h>
 #include <pcb_io/pcb_io_mgr.h>
 #include <panel_embedded_files.h>
+#include <dialogs/panel_setup_board_link.h>
 #include <dialogs/panel_setup_severities.h>
 #include <dialogs/panel_setup_rules.h>
 #include <dialogs/panel_setup_constraint_rules.h>
@@ -309,6 +310,14 @@ DIALOG_BOARD_SETUP::DIALOG_BOARD_SETUP( PCB_EDIT_FRAME* aFrame, wxWindow* aParen
                                                    board->GetDesignSettings().m_DRCSeverities );
             },
             _( "Violation Severity" ) );
+
+    m_treebook->AddPage( new wxPanel( GetTreebook() ), _( "Board Association" ) );
+    m_treebook->AddLazySubPage(
+            [this]( wxWindow* aParent ) -> wxWindow*
+            {
+                return new PANEL_SETUP_BOARD_LINK( aParent, m_frame );
+            },
+            _( "Schematic Association" ) );
 
     m_treebook->AddPage( new wxPanel( GetTreebook() ), _( "Board Data" ) );
     m_embeddedFilesPage = m_treebook->GetPageCount();

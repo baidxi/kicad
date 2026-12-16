@@ -42,6 +42,7 @@ public:
     void Reset( RESET_REASON aReason ) override;
 
     int NewProject( const TOOL_EVENT& aEvent );
+    int NewPCB( const TOOL_EVENT& aEvent );
     int NewFromRepository( const TOOL_EVENT& aEvent );
     int NewJobsetFile( const TOOL_EVENT& aEvent );
     int OpenProject( const TOOL_EVENT& aEvent );
@@ -69,6 +70,7 @@ public:
     int UpdateMenu( const TOOL_EVENT& aEvent );
 
     int ShowPlayer( const TOOL_EVENT& aEvent );
+    int ShowBoard( const TOOL_EVENT& aEvent );
     int Execute( const TOOL_EVENT& aEvent );
 
     int ShowDesignBlockLibTable( const TOOL_EVENT& aEvent );

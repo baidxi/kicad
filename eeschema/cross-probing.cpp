@@ -493,10 +493,32 @@ void SCH_EDIT_FRAME::KiwayMailIn( KIWAY_MAIL_EVENT& mail )
 
     case MAIL_SCH_GET_NETLIST:
     {
-        if( !payload.empty() )
-        {
-            wxString annotationMessage( payload );
+        std::string request = payload;
+        wxString    boardPath;
+        wxString    annotationMessage;
+        const std::string boardTag = MAIL_SCH_NETLIST_BOARD_TAG;
 
+        if( request.rfind( boardTag, 0 ) == 0 )
+        {
+            size_t newline = request.find( '\n' );
+            size_t pathStart = boardTag.size();
+            size_t pathLen = newline == std::string::npos ? std::string::npos : newline - pathStart;
+
+            boardPath = wxString::FromUTF8( request.substr( pathStart, pathLen ) );
+
+            if( newline != std::string::npos )
+                annotationMessage = wxString::FromUTF8( request.substr( newline + 1 ) );
+        }
+        else
+        {
+            annotationMessage = wxString::FromUTF8( payload );
+        }
+
+        // Echo the plain annotation message when netlist readiness fails
+        payload = annotationMessage.ToUTF8().data();
+
+        if( !annotationMessage.IsEmpty() )
+        {
             // Ensure schematic is OK for netlist creation (especially that it is fully annotated):
             bool userCancelled = false;
 
@@ -513,7 +535,68 @@ void SCH_EDIT_FRAME::KiwayMailIn( KIWAY_MAIL_EVENT& mail )
 
         PrepareForNetlist();
 
-        FormatSchematicNetlist( Schematic(), &Kiway(), payload );
+        std::optional<SCH_SHEET_LIST> exportSheets;
+        bool                          filterFailed = false;
+
+        if( !boardPath.IsEmpty() )
+        {
+            PROJECT_FILE& projectFile = Prj().GetProjectFile();
+
+            if( BOARD_INFO* board = projectFile.FindBoard( boardPath ) )
+            {
+                wxString schematicPath = projectFile.GetBoardSchematicPath( *board );
+
+                if( !schematicPath.IsEmpty() )
+                {
+                    wxString    projectPath = Prj().GetProjectPath();
+                    wxFileName  want( schematicPath );
+                    bool        matched = false;
+
+                    if( !want.IsAbsolute() )
+                        want.MakeAbsolute( projectPath );
+
+                    for( SCH_SHEET* topSheet : Schematic().GetTopLevelSheets() )
+                    {
+                        if( !topSheet->GetScreen() )
+                            continue;
+
+                        wxFileName topFile( topSheet->GetScreen()->GetFileName() );
+
+                        if( !topFile.IsAbsolute() )
+                            topFile.MakeAbsolute( projectPath );
+
+                        if( topFile.SameAs( want ) )
+                        {
+                            SCH_SHEET_LIST sheetList;
+                            sheetList.BuildSheetList( topSheet, false );
+                            exportSheets = sheetList;
+                            matched = true;
+                            break;
+                        }
+                    }
+
+                    // Never fall back to exporting every schematic when the associated sheet
+                    // exists but cannot be resolved.
+                    if( !matched )
+                        filterFailed = true;
+                }
+                else if( projectFile.GetBoards().size() > 1 )
+                {
+                    // A board without an associated schematic in a multi-board project must not
+                    // receive the union of all schematics.
+                    filterFailed = true;
+                }
+            }
+        }
+
+        if( filterFailed )
+        {
+            payload.clear();
+            break;
+        }
+
+        FormatSchematicNetlist( Schematic(), &Kiway(), payload,
+                                exportSheets ? &*exportSheets : nullptr );
 
         RefreshConnectivity( true );
         break;
@@ -730,12 +813,24 @@ void SCH_EDIT_FRAME::KiwayMailIn( KIWAY_MAIL_EVENT& mail )
     case MAIL_SCH_NAVIGATE_TO_SHEET:
     {
         wxString targetFile( payload );
+        wxFileName targetFn( targetFile );
+
+        if( !targetFn.IsAbsolute() )
+            targetFn.MakeAbsolute( Prj().GetProjectPath() );
 
         for( SCH_SHEET_PATH& sheetPath : m_schematic->Hierarchy() )
         {
             SCH_SCREEN* screen = sheetPath.LastScreen();
 
-            if( screen && screen->GetFileName() == targetFile )
+            if( !screen )
+                continue;
+
+            wxFileName screenFn( screen->GetFileName() );
+
+            if( !screenFn.IsAbsolute() )
+                screenFn.MakeAbsolute( Prj().GetProjectPath() );
+
+            if( screenFn.SameAs( targetFn ) )
             {
                 m_toolManager->RunAction<SCH_SHEET_PATH*>( SCH_ACTIONS::changeSheet, &sheetPath );
                 payload = "success";

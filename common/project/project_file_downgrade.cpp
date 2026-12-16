@@ -1177,6 +1177,29 @@ void DowngradeProjectFileJson( nlohmann::json& aDoc, const DOWNGRADE_TARGET& aTa
         }
     }
 
+    // Released targets store board entries as [uuid, filename] pairs. Convert the schema 5
+    // BOARD_INFO objects back to that shape so older readers do not reject the project file.
+    if( aDoc.contains( "boards" ) && aDoc["boards"].is_array() )
+    {
+        for( nlohmann::json& entry : aDoc["boards"] )
+        {
+            if( !entry.is_object() )
+                continue;
+
+            nlohmann::json pair = nlohmann::json::array();
+
+            pair.push_back( entry.contains( "uuid" ) && entry["uuid"].is_string()
+                                    ? entry["uuid"].get<std::string>()
+                                    : std::string() );
+
+            pair.push_back( entry.contains( "filename" ) && entry["filename"].is_string()
+                                    ? entry["filename"].get<std::string>()
+                                    : std::string() );
+
+            entry = std::move( pair );
+        }
+    }
+
     // Both released targets use project schema 3. Rewind after converting nested settings.
     if( aDoc.contains( "meta" ) && aDoc["meta"].is_object() )
         aDoc["meta"]["version"] = 3;

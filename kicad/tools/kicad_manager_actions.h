@@ -28,6 +28,7 @@ class KICAD_MANAGER_ACTIONS : public ACTIONS
 {
 public:
     static TOOL_ACTION newProject;
+    static TOOL_ACTION newPCB;
     static TOOL_ACTION newFromRepository;
     static TOOL_ACTION newJobsetFile;
     static TOOL_ACTION openDemoProject;
@@ -40,6 +41,7 @@ public:
     static TOOL_ACTION editSchematic;
     static TOOL_ACTION editSymbols;
     static TOOL_ACTION editPCB;
+    static TOOL_ACTION editBoard;
     static TOOL_ACTION editFootprints;
     static TOOL_ACTION viewGerbers;
     static TOOL_ACTION showCalculator;

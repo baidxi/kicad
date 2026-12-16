@@ -73,6 +73,40 @@ struct TOP_LEVEL_SHEET_INFO
 };
 
 /**
+ * Information about a board file in a project.
+ *
+ * A project may contain more than one board.  Each board is associated with at
+ * most one top-level schematic sheet; selecting a top-level sheet implicitly
+ * associates its whole subsheet hierarchy with the board.
+ */
+struct BOARD_INFO
+{
+    KIID     uuid;                 ///< Unique identifier for the board entry
+    wxString name;                 ///< Display name for the board
+    wxString filename;             ///< Relative path to the board file
+    KIID     schematic_uuid;       ///< UUID of the associated top-level schematic sheet
+    wxString schematic_filename;   ///< Relative path to the associated top-level schematic file
+
+    BOARD_INFO() : uuid( 0 ), schematic_uuid( 0 ) {}
+
+    BOARD_INFO( const KIID& aUuid, const wxString& aName, const wxString& aFilename )
+        : uuid( aUuid ), name( aName ), filename( aFilename ), schematic_uuid( 0 )
+    {}
+
+    bool operator==( const BOARD_INFO& aOther ) const
+    {
+        return uuid == aOther.uuid && name == aOther.name && filename == aOther.filename
+               && schematic_uuid == aOther.schematic_uuid
+               && schematic_filename == aOther.schematic_filename;
+    }
+
+    bool operator!=( const BOARD_INFO& aOther ) const
+    {
+        return !( *this == aOther );
+    }
+};
+
+/**
  * For storing PcbNew MRU paths of various types
  */
 enum LAST_PATH_TYPE : unsigned int
@@ -136,7 +170,12 @@ public:
         return m_sheets;
     }
 
-    std::vector<FILE_INFO_PAIR>& GetBoards()
+    std::vector<BOARD_INFO>& GetBoards()
+    {
+        return m_boards;
+    }
+
+    const std::vector<BOARD_INFO>& GetBoards() const
     {
         return m_boards;
     }
@@ -150,6 +189,78 @@ public:
     {
         return m_topLevelSheets;
     }
+
+    /**
+     * Find a registered board by its file path. The path may be absolute or relative to the
+     * project directory.
+     */
+    BOARD_INFO* FindBoard( const wxString& aBoardFile );
+    const BOARD_INFO* FindBoard( const wxString& aBoardFile ) const;
+
+    /**
+     * Return the absolute path of a board file, resolved against the project directory.
+     */
+    wxString GetBoardFullPath( const BOARD_INFO& aBoard ) const;
+
+    /**
+     * Find a top-level schematic sheet by its file path. The path may be absolute or relative
+     * to the project directory.
+     */
+    const TOP_LEVEL_SHEET_INFO* FindTopLevelSheet( const wxString& aSchematicFile ) const;
+
+    /**
+     * Return the top-level schematic sheet associated with a board, or nullptr if the board
+     * is not linked to one of the project's top-level sheets.
+     */
+    const TOP_LEVEL_SHEET_INFO* GetSchematicForBoard( const BOARD_INFO& aBoard ) const;
+
+    /**
+     * Return the absolute path of the top-level schematic associated with a board, or an
+     * empty string when the board is not linked to a schematic.
+     */
+    wxString GetBoardSchematicPath( const BOARD_INFO& aBoard ) const;
+
+    /**
+     * Return the board assigned to a top-level schematic, or nullptr.
+     *
+     * @param aIgnoreBoardUuid is skipped when checking for a conflicting assignment.
+     */
+    const BOARD_INFO* FindBoardForSchematic( const KIID& aSchematicUuid,
+                                             const wxString& aSchematicFile,
+                                             const KIID& aIgnoreBoardUuid = niluuid ) const;
+
+    /**
+     * Return the board file path assigned to a top-level schematic, or an empty string.
+     *
+     * Legacy single-board projects with no registered boards fall back to the project-named
+     * board when the schematic matches the project-named top-level schematic.
+     */
+    wxString GetBoardPathForSchematic( const KIID& aSchematicUuid,
+                                       const wxString& aSchematicFile ) const;
+
+    /**
+     * Return the default board for this project.
+     *
+     * When no boards are registered, a transient legacy entry derived from the project name
+     * is returned so existing single-board projects keep working.
+     */
+    BOARD_INFO GetDefaultBoard() const;
+
+    /**
+     * Register the legacy default board entry when the project has no boards yet.
+     */
+    void EnsureDefaultBoardRegistered();
+
+    /**
+     * Create and register a new board entry.
+     */
+    BOARD_INFO& AddBoard( const wxString& aName, const wxString& aFilename,
+                          const KIID& aSchematicUuid, const wxString& aSchematicFilename );
+
+    /**
+     * Remove a board entry from the project.
+     */
+    bool RemoveBoard( const KIID& aBoardUuid );
 
     /// True when the last read of the file replaced a top-level sheet list held from before it
     bool TopLevelSheetsChangedOnLoad() const { return m_topLevelSheetsChanged; }
@@ -321,6 +432,12 @@ private:
     /// Schema version 4 distinguishes explicit empty alias tables from older default writes.
     bool migrateSchema3To4();
 
+    /**
+     * Schema version 5 records boards as objects with their associated top-level schematic
+     * instead of legacy [uuid, filename] pairs.
+     */
+    bool migrateSchema4To5();
+
     /// An list of schematic sheets in this project
     std::vector<FILE_INFO_PAIR> m_sheets;
 
@@ -328,7 +445,7 @@ private:
     std::vector<TOP_LEVEL_SHEET_INFO> m_topLevelSheets;
 
     /// A list of board files in this project
-    std::vector<FILE_INFO_PAIR> m_boards;
+    std::vector<BOARD_INFO> m_boards;
 
     /// A link to the owning PROJECT
     PROJECT* m_project;
@@ -348,5 +465,11 @@ void from_json( const nlohmann::json& aJson, FILE_INFO_PAIR& aPair );
 void to_json( nlohmann::json& aJson, const TOP_LEVEL_SHEET_INFO& aInfo );
 
 void from_json( const nlohmann::json& aJson, TOP_LEVEL_SHEET_INFO& aInfo );
+
+// Specializations to allow directly reading/writing BOARD_INFO from JSON
+
+void to_json( nlohmann::json& aJson, const BOARD_INFO& aInfo );
+
+void from_json( const nlohmann::json& aJson, BOARD_INFO& aInfo );
 
 #endif

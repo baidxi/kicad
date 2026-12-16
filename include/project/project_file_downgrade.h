@@ -29,7 +29,7 @@
 /// shape those rules edit, so bump one here only after checking the rules still hold.
 struct PROJECT_SCHEMAS_REVIEWED
 {
-    int m_Project = 4;
+    int m_Project = 5;
     int m_NetSettings = 5;
     int m_TuningProfiles = 2;
     int m_ComponentClasses = 0;

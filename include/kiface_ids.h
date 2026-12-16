@@ -62,6 +62,11 @@ enum KIFACE_ADDR_ID : int
     KIFACE_LOAD_SCHEMATIC,
     KIFACE_NETLIST_SCHEMATIC,
 
+    /// bool (*)( const wxString& aSchematicFile, const wxString& aTopLevelSheetFile,
+    ///          std::string& aNetlist, KIWAY* aKiway )
+    /// Generates a netlist restricted to the hierarchy of aTopLevelSheetFile.
+    KIFACE_NETLIST_SCHEMATIC_FOR_BOARD,
+
     /// int (*)( int aKind, const wxString& aAncestor, const wxString& aOurs,
     ///          const wxString& aTheirs, const wxString& aOutput, bool aInteractive,
     ///          REPORTER* aReporter )

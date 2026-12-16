@@ -40,6 +40,13 @@ TOOL_ACTION KICAD_MANAGER_ACTIONS::newProject( TOOL_ACTION_ARGS()
         .Tooltip( _( "Create a new project based on an existing project" ) )
         .Icon( BITMAPS::new_project_from_template ) );
 
+TOOL_ACTION KICAD_MANAGER_ACTIONS::newPCB( TOOL_ACTION_ARGS()
+        .Name( "kicad.Control.newPCB" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "New PCB..." ) )
+        .Tooltip( _( "Create a new PCB in the current project" ) )
+        .Icon( BITMAPS::new_board ) );
+
 TOOL_ACTION KICAD_MANAGER_ACTIONS::newFromRepository( TOOL_ACTION_ARGS()
         .Name( "kicad.Control.newFromRepository" )
         .Scope( AS_GLOBAL )
@@ -125,6 +132,11 @@ TOOL_ACTION KICAD_MANAGER_ACTIONS::editPCB( TOOL_ACTION_ARGS()
         .Icon( BITMAPS::icon_pcbnew_24 )
         .Flags( AF_NONE )
         .Parameter( FRAME_PCB_EDITOR ) );
+
+TOOL_ACTION KICAD_MANAGER_ACTIONS::editBoard( TOOL_ACTION_ARGS()
+        .Name( "kicad.Control.editBoard" )
+        .Scope( AS_GLOBAL )
+        .Parameter<wxString*>( nullptr ) );      // Default to the project's default board
 
 TOOL_ACTION KICAD_MANAGER_ACTIONS::editFootprints( TOOL_ACTION_ARGS()
         .Name( "kicad.Control.editFootprints" )

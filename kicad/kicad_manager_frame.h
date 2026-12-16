@@ -39,6 +39,7 @@ struct MDW_EVENT;
 class LOCAL_HISTORY_PANE;
 class GIT_COMMIT_PANE;
 class UPDATE_MANAGER;
+struct TOP_LEVEL_SHEET_INFO;
 
 /**
  * The main KiCad project manager frame.  It is not a KIWAY_PLAYER.
@@ -190,6 +191,21 @@ public:
      * @param aCreateStubFiles specifies if an empty PCB and schematic should be created
      */
     void CreateNewProject( const wxFileName& aProjectFileName, bool aCreateStubFiles = true );
+
+    /**
+     * Prompt for a PCB name and an associated top-level schematic, then create the board
+     * file, register it in the project and open it.
+     */
+    void OnNewPCB();
+
+    /**
+     * Create a new board file in the current project and register it.
+     *
+     * @param aBoardName is the display name and file stem of the new board.
+     * @param aSchematic is the top-level schematic to associate, or nullptr.
+     * @return the full path of the created board file, or an empty string on failure.
+     */
+    wxString CreateNewBoard( const wxString& aBoardName, const TOP_LEVEL_SHEET_INFO* aSchematic );
 
     /**
      * Closes the project, and saves it if aSave is true;

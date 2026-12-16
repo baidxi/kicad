@@ -27,6 +27,7 @@
 #include <project/project_file.h>
 #include <wildcards_and_files_ext.h>
 #include <wx/dir.h>
+#include <wx/filefn.h>
 #include <wx/filename.h>
 #include <wx/utils.h>
 
@@ -84,6 +85,13 @@ static wxString onlyFileWithExt( const wxString& aDir, const wxString& aExt )
 
 static wxString projectBoard( const PROJECT& aProject )
 {
+    const PROJECT_FILE& projectFile = aProject.GetProjectFile();
+    BOARD_INFO          defaultBoard = projectFile.GetDefaultBoard();
+    wxString            registeredPath = projectFile.GetBoardFullPath( defaultBoard );
+
+    if( !registeredPath.IsEmpty() && wxFileExists( registeredPath ) )
+        return registeredPath;
+
     wxString   dir = aProject.GetProjectPath();
     wxString   ext = wxString::FromUTF8( FILEEXT::KiCadPcbFileExtension );
     wxFileName board( dir, aProject.GetProjectName(), ext );
@@ -102,10 +110,17 @@ static wxString projectBoard( const PROJECT& aProject )
 
 static wxString projectSchematic( const PROJECT& aProject )
 {
+    const PROJECT_FILE& projectFile = aProject.GetProjectFile();
+    BOARD_INFO          defaultBoard = projectFile.GetDefaultBoard();
+    wxString            registeredSchematic = projectFile.GetBoardSchematicPath( defaultBoard );
+
+    if( !registeredSchematic.IsEmpty() && wxFileExists( registeredSchematic ) )
+        return registeredSchematic;
+
     wxString dir = aProject.GetProjectPath();
     wxString ext = wxString::FromUTF8( FILEEXT::KiCadSchematicFileExtension );
 
-    for( const TOP_LEVEL_SHEET_INFO& sheet : aProject.GetProjectFile().GetTopLevelSheets() )
+    for( const TOP_LEVEL_SHEET_INFO& sheet : projectFile.GetTopLevelSheets() )
     {
         wxFileName top( sheet.filename );
         top.MakeAbsolute( dir );

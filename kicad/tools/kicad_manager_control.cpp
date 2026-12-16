@@ -161,6 +161,15 @@ wxFileName KICAD_MANAGER_CONTROL::newProjectDirectory( wxString* aFileName, bool
 }
 
 
+int KICAD_MANAGER_CONTROL::NewPCB( const TOOL_EVENT& aEvent )
+{
+    if( m_frame )
+        m_frame->OnNewPCB();
+
+    return 0;
+}
+
+
 int KICAD_MANAGER_CONTROL::NewProject( const TOOL_EVENT& aEvent )
 {
     // The built-in "default" template lives in the stable default user templates path so that it
@@ -965,6 +974,72 @@ int KICAD_MANAGER_CONTROL::UpdateMenu( const TOOL_EVENT& aEvent )
 }
 
 
+/**
+ * Resolve the board to open in the PCB editor, preferring the last board the user had open in
+ * this project, then the project's default board.
+ */
+static wxString preferredBoardPath( PROJECT& aProject, PROJECT_FILE& aProjectFile )
+{
+    wxString                projectPath = aProject.GetProjectPath();
+    PROJECT_LOCAL_SETTINGS& localSettings = aProject.GetLocalSettings();
+
+    for( auto it = localSettings.m_files.rbegin(); it != localSettings.m_files.rend(); ++it )
+    {
+        if( !it->open || it->fileName.IsEmpty() )
+            continue;
+
+        wxFileName fn( it->fileName );
+
+        if( !fn.IsAbsolute() )
+            fn.MakeAbsolute( projectPath );
+
+        wxString fullPath = fn.GetFullPath();
+
+        if( const BOARD_INFO* board = aProjectFile.FindBoard( fullPath ) )
+        {
+            wxFileName boardFn( aProjectFile.GetBoardFullPath( *board ) );
+
+            if( boardFn.FileExists() )
+                return boardFn.GetFullPath();
+        }
+    }
+
+    BOARD_INFO defaultBoard = aProjectFile.GetDefaultBoard();
+    return aProjectFile.GetBoardFullPath( defaultBoard );
+}
+
+
+/**
+ * Update the per-project file states so only the given board is marked as open.
+ */
+static void markOpenBoard( PROJECT& aProject, PROJECT_FILE& aProjectFile,
+                           const wxString& aBoardPath )
+{
+    wxString   projectPath = aProject.GetProjectPath();
+    wxFileName current( aBoardPath );
+
+    if( !current.IsAbsolute() )
+        current.MakeAbsolute( projectPath );
+
+    for( PROJECT_FILE_STATE& state : aProject.GetLocalSettings().m_files )
+    {
+        wxFileName fn( state.fileName );
+
+        if( !fn.IsAbsolute() )
+            fn.MakeAbsolute( projectPath );
+
+        if( fn.SameAs( current ) )
+        {
+            state.open = true;
+        }
+        else if( aProjectFile.FindBoard( fn.GetFullPath() ) )
+        {
+            state.open = false;
+        }
+    }
+}
+
+
 int KICAD_MANAGER_CONTROL::ShowPlayer( const TOOL_EVENT& aEvent )
 {
     FRAME_T       playerType = aEvent.Parameter<FRAME_T>();
@@ -1007,13 +1082,21 @@ int KICAD_MANAGER_CONTROL::ShowPlayer( const TOOL_EVENT& aEvent )
         }
         else if( playerType == FRAME_PCB_EDITOR )
         {
-            wxFileName  kicad_board( m_frame->PcbFileName() );
-            wxFileName  legacy_board( m_frame->PcbLegacyFileName() );
+            PROJECT_FILE& projectFile = m_frame->Prj().GetProjectFile();
+            projectFile.EnsureDefaultBoardRegistered();
 
-            if( !legacy_board.FileExists() || kicad_board.FileExists() )
-                filepath = kicad_board.GetFullPath();
-            else
-                filepath = legacy_board.GetFullPath();
+            filepath = preferredBoardPath( m_frame->Prj(), projectFile );
+
+            if( filepath.IsEmpty() )
+            {
+                wxFileName  kicad_board( m_frame->PcbFileName() );
+                wxFileName  legacy_board( m_frame->PcbLegacyFileName() );
+
+                if( !legacy_board.FileExists() || kicad_board.FileExists() )
+                    filepath = kicad_board.GetFullPath();
+                else
+                    filepath = legacy_board.GetFullPath();
+            }
         }
 
         if( !filepath.IsEmpty() )
@@ -1043,6 +1126,100 @@ int KICAD_MANAGER_CONTROL::ShowPlayer( const TOOL_EVENT& aEvent )
         player->SetFocus();
 
     // Save window state to disk now.  Don't wait around for a crash.
+    if( Pgm().GetCommonSettings()->m_Session.remember_open_files
+            && !player->GetCurrentFileName().IsEmpty()
+            && Prj().GetLocalSettings().ShouldAutoSave() )
+    {
+        PROJECT&      project = m_frame->Prj();
+        PROJECT_FILE& projectFile = project.GetProjectFile();
+
+        markOpenBoard( project, projectFile, player->GetCurrentFileName() );
+
+        wxFileName rfn( player->GetCurrentFileName() );
+        rfn.MakeRelativeTo( project.GetProjectPath() );
+
+        WINDOW_SETTINGS windowSettings;
+        player->SaveWindowSettings( &windowSettings );
+
+        project.GetLocalSettings().SaveFileState( rfn.GetFullPath(), &windowSettings, true );
+        project.GetLocalSettings().SaveToFile( project.GetProjectPath() );
+    }
+
+    return 0;
+}
+
+
+int KICAD_MANAGER_CONTROL::ShowBoard( const TOOL_EVENT& aEvent )
+{
+    if( !m_frame->IsProjectActive() )
+    {
+        DisplayInfoMessage( m_frame, _( "Create (or open) a project to edit a pcb." ), wxEmptyString );
+        return -1;
+    }
+
+    if( m_inShowPlayer )
+        return -1;
+
+    REENTRANCY_GUARD guard( &m_inShowPlayer );
+
+    wxString boardPath;
+
+    if( wxString* param = aEvent.Parameter<wxString*>() )
+        boardPath = *param;
+
+    PROJECT_FILE& projectFile = m_frame->Prj().GetProjectFile();
+    projectFile.EnsureDefaultBoardRegistered();
+
+    if( boardPath.IsEmpty() )
+        boardPath = preferredBoardPath( m_frame->Prj(), projectFile );
+
+    if( boardPath.IsEmpty() )
+        return -1;
+
+    wxFileName boardFn( boardPath );
+
+    if( !boardFn.IsAbsolute() )
+        boardFn.MakeAbsolute( m_frame->Prj().GetProjectPath() );
+
+    boardPath = boardFn.GetFullPath();
+
+    KIWAY_PLAYER* player = m_frame->Kiway().Player( FRAME_PCB_EDITOR, true );
+
+    if( !player )
+        return -1;
+
+    wxEventBlocker blocker( m_frame );
+
+    if( !player->IsVisible() )
+    {
+        if( !player->OpenProjectFiles( std::vector<wxString>( 1, boardPath ) ) )
+        {
+            player->Destroy();
+            return -1;
+        }
+
+        player->Show( true );
+    }
+    else
+    {
+        wxFileName current( player->GetCurrentFileName() );
+
+        if( current.GetFullPath().IsEmpty() || !current.SameAs( boardFn ) )
+        {
+            // Switching boards reuses the normal load flow, including the unsaved changes prompt
+            if( !player->OpenProjectFiles( std::vector<wxString>( 1, boardPath ) ) )
+                return -1;
+        }
+    }
+
+    if( player->IsIconized() )
+        player->Iconize( false );
+
+    player->Raise();
+
+    if( wxWindow::FindFocus() != player )
+        player->SetFocus();
+
     if( Pgm().GetCommonSettings()->m_Session.remember_open_files
             && !player->GetCurrentFileName().IsEmpty()
             && Prj().GetLocalSettings().ShouldAutoSave() )
@@ -1156,6 +1333,7 @@ int KICAD_MANAGER_CONTROL::ShowPluginManager( const TOOL_EVENT& aEvent )
 void KICAD_MANAGER_CONTROL::setTransitions()
 {
     Go( &KICAD_MANAGER_CONTROL::NewProject,         KICAD_MANAGER_ACTIONS::newProject.MakeEvent() );
+    Go( &KICAD_MANAGER_CONTROL::NewPCB,             KICAD_MANAGER_ACTIONS::newPCB.MakeEvent() );
     Go( &KICAD_MANAGER_CONTROL::NewFromRepository,  KICAD_MANAGER_ACTIONS::newFromRepository.MakeEvent() );
     Go( &KICAD_MANAGER_CONTROL::NewJobsetFile,      KICAD_MANAGER_ACTIONS::newJobsetFile.MakeEvent() );
     Go( &KICAD_MANAGER_CONTROL::OpenDemoProject,    KICAD_MANAGER_ACTIONS::openDemoProject.MakeEvent() );
@@ -1180,6 +1358,7 @@ void KICAD_MANAGER_CONTROL::setTransitions()
     Go( &KICAD_MANAGER_CONTROL::ShowPlayer,         KICAD_MANAGER_ACTIONS::editSchematic.MakeEvent() );
     Go( &KICAD_MANAGER_CONTROL::ShowPlayer,         KICAD_MANAGER_ACTIONS::editSymbols.MakeEvent() );
     Go( &KICAD_MANAGER_CONTROL::ShowPlayer,         KICAD_MANAGER_ACTIONS::editPCB.MakeEvent() );
+    Go( &KICAD_MANAGER_CONTROL::ShowBoard,          KICAD_MANAGER_ACTIONS::editBoard.MakeEvent() );
     Go( &KICAD_MANAGER_CONTROL::ShowPlayer,         KICAD_MANAGER_ACTIONS::editFootprints.MakeEvent() );
     Go( &KICAD_MANAGER_CONTROL::Execute, KICAD_MANAGER_ACTIONS::viewGerbers.MakeEvent() );
     Go( &KICAD_MANAGER_CONTROL::Execute,            KICAD_MANAGER_ACTIONS::showCalculator.MakeEvent() );

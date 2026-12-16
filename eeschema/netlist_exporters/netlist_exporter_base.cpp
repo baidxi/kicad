@@ -79,7 +79,7 @@ void NETLIST_EXPORTER_BASE::rebuildConnectivity()
     m_exportNets.clear();
     m_exportItemNets.clear();
     m_schematic->RebuildConnectivity();
-    m_exportSheets = m_schematic->Hierarchy();
+    m_exportSheets = m_exportSheetFilter ? *m_exportSheetFilter : m_schematic->Hierarchy();
 
     if( ADVANCED_CFG::GetCfg().m_ConnectivityEngine )
     {
@@ -99,8 +99,9 @@ void NETLIST_EXPORTER_BASE::rebuildConnectivity()
 
             const auto sheet = paths.find( path );
 
+            // Sheets outside the requested export subset are intentionally skipped
             if( sheet == paths.end() )
-                THROW_IO_ERROR( _( "Connectivity contains an unknown sheet instance." ) );
+                continue;
 
             m_exportItemNets[*sheet->second].emplace( key.item, view->Name() );
         }
@@ -116,8 +117,9 @@ void NETLIST_EXPORTER_BASE::rebuildConnectivity()
 
                 const auto path = paths.find( net.Instance() );
 
+                // Sheets outside the requested export subset are intentionally skipped
                 if( path == paths.end() )
-                    THROW_IO_ERROR( _( "Connectivity contains an unknown sheet instance." ) );
+                    continue;
 
                 for( SCH_ITEM* item : net.Items() )
                 {

@@ -3081,20 +3081,49 @@ int PCBNEW_JOBS_HANDLER::JobExportDrc( JOB* aJob )
         // TODO: clean this up, see https://gitlab.com/kicad/code/kicad/-/issues/19929
         if( m_kiway->Player( FRAME_SCH, false ) )
         {
+            std::string request;
+
+            if( brd->GetProject() && !brd->GetFileName().IsEmpty() )
+            {
+                request = MAIL_SCH_NETLIST_BOARD_TAG;
+                request += brd->GetFileName().ToUTF8().data();
+                request += '\n';
+            }
+
+            request += annotateMsg.ToUTF8().data();
+            netlist_str = request;
             m_kiway->ExpressMail( FRAME_SCH, MAIL_SCH_GET_NETLIST, netlist_str );
         }
         else
         {
-            wxFileName schematicPath( drcJob->m_filename );
+            wxFileName schematicPath;
+            wxString   topSheetPath;
 
-            if( drcJob->m_filename.IsEmpty() )
-                schematicPath.Assign( brd->GetProject()->GetProjectFullName() );
+            if( brd->GetProject() )
+            {
+                PROJECT_FILE& projectFile = brd->GetProject()->GetProjectFile();
+                projectFile.EnsureDefaultBoardRegistered();
 
-            schematicPath.MakeAbsolute();
-            schematicPath.SetExt( FILEEXT::KiCadSchematicFileExtension );
+                if( const BOARD_INFO* info = projectFile.FindBoard( brd->GetFileName() ) )
+                {
+                    topSheetPath = projectFile.GetBoardSchematicPath( *info );
+                    schematicPath.Assign( topSheetPath );
+                }
+            }
 
-            if( !schematicPath.Exists() )
-                schematicPath.SetExt( FILEEXT::LegacySchematicFileExtension );
+            if( schematicPath.GetFullPath().IsEmpty() )
+            {
+                if( drcJob->m_filename.IsEmpty() )
+                    schematicPath.Assign( brd->GetProject()->GetProjectFullName() );
+                else
+                    schematicPath.Assign( drcJob->m_filename );
+
+                schematicPath.MakeAbsolute();
+                schematicPath.SetExt( FILEEXT::KiCadSchematicFileExtension );
+
+                if( !schematicPath.Exists() )
+                    schematicPath.SetExt( FILEEXT::LegacySchematicFileExtension );
+            }
 
             if( !schematicPath.Exists() )
             {
@@ -3103,10 +3132,31 @@ int PCBNEW_JOBS_HANDLER::JobExportDrc( JOB* aJob )
             }
             else
             {
-                KIFACE_NETLIST_SCHEMATIC_SERVICE::Type netlister =
-                        GetKifaceService<KIFACE_NETLIST_SCHEMATIC_SERVICE>( m_kiway->KiFACE( KIWAY::FACE_SCH ) );
+                KIFACE* eeschema = m_kiway->KiFACE( KIWAY::FACE_SCH );
+                bool    fetched = false;
 
-                if( !netlister || !( *netlister )( schematicPath.GetFullPath(), netlist_str, m_kiway ) )
+                if( !topSheetPath.IsEmpty() )
+                {
+                    auto boardNetlister =
+                            GetKifaceService<KIFACE_NETLIST_SCHEMATIC_FOR_BOARD_SERVICE>( eeschema );
+
+                    if( boardNetlister )
+                    {
+                        fetched = ( *boardNetlister )( schematicPath.GetFullPath(), topSheetPath,
+                                                       netlist_str, m_kiway );
+                    }
+                }
+
+                if( !fetched )
+                {
+                    KIFACE_NETLIST_SCHEMATIC_SERVICE::Type netlister =
+                            GetKifaceService<KIFACE_NETLIST_SCHEMATIC_SERVICE>( eeschema );
+
+                    fetched = netlister
+                              && ( *netlister )( schematicPath.GetFullPath(), netlist_str, m_kiway );
+                }
+
+                if( !fetched )
                 {
                     m_reporter->Report( _( "Failed to fetch schematic netlist for parity tests.\n" ),
                                         RPT_SEVERITY_ERROR );

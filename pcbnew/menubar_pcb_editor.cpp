@@ -81,6 +81,9 @@ void PCB_EDIT_FRAME::doReCreateMenuBar()
         RegisterUIUpdateHandler( item->GetId(), cond );
     }
 
+    if( !Kiface().IsSingle() )
+        fileMenu->Add( PCB_ACTIONS::switchBoard );
+
     fileMenu->Add( PCB_ACTIONS::appendBoard );
     fileMenu->Add( PCB_ACTIONS::compareBoardWithFile );
 
