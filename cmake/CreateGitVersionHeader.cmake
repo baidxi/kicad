@@ -28,10 +28,15 @@ macro( create_git_version_header _git_src_path )
         set( _Git_SAVED_LC_ALL "$ENV{LC_ALL}" )
         set( ENV{LC_ALL} C )
 
-        # Use `git describe --dirty` to create the KiCad version string.
+        # Use `git describe --dirty` to create the KiCad version string.  Only
+        # consider tags that carry a semantic version triplet so that
+        # downstream tags which do not follow that convention (e.g. "v11.0-rc")
+        # cannot shadow the release tags the version string follows.
         execute_process(
             COMMAND
             ${GIT_EXECUTABLE} describe --dirty
+            --match "[0-9]*.[0-9]*.[0-9]*"
+            --match "v[0-9]*.[0-9]*.[0-9]*"
             WORKING_DIRECTORY ${_git_src_path}
             OUTPUT_VARIABLE _git_DESCRIBE
             ERROR_VARIABLE _git_describe_error
@@ -72,6 +77,22 @@ macro( create_git_version_header _git_src_path )
     # to KiCadVersion.cmake as the revision level.
     if( _git_describe_result EQUAL 0 )
         set( KICAD_VERSION "${_git_DESCRIBE}" )
+
+        # Tags do not always follow the semantic versioning convention expected
+        # by the consumers of KICAD_VERSION (the shared library SoVersion is
+        # extracted with a "major.minor.patch" regular expression).  Strip a
+        # leading "v" marker and expand a missing patch component to 0 so that
+        # a tag such as "v11.0-rc" yields a usable "11.0.0" triplet.
+        string( REGEX MATCH "^v?([0-9]+)\\.([0-9]+)" _git_version_prefix "${_git_DESCRIBE}" )
+
+        if( _git_version_prefix )
+            string( REGEX REPLACE "^v" "" KICAD_VERSION "${KICAD_VERSION}" )
+
+            if( NOT KICAD_VERSION MATCHES "^[0-9]+\\.[0-9]+\\.[0-9]+" )
+                string( REGEX REPLACE "^([0-9]+)\\.([0-9]+)"
+                        "\\1.\\2.0" KICAD_VERSION "${KICAD_VERSION}" )
+            endif()
+        endif()
     else()
         message( STATUS "git describe returned error ${_git_describe_result}: ${_git_describe_error}" )
     endif()
