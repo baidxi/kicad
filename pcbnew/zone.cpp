@@ -305,9 +305,22 @@ static int compareZoneOutlines( const ZONE* aFirst, const ZONE* aSecond )
 
 bool ZONE::cmp_zones::operator()( const ZONE* a, const ZONE* b ) const
 {
+    return ZONE::SortsBefore( a, b, a->GetLayerSet(), b->GetLayerSet() );
+}
+
+
+bool ZONE::SortsBefore( const ZONE* a, const ZONE* b, const LSET& aLayers, const LSET& bLayers )
+{
     // Sort zones layer by layer first
-    if( a->GetLayerSet() != b->GetLayerSet() )
-        return a->GetLayerSet().Seq() < b->GetLayerSet().Seq();
+    if( aLayers != bLayers )
+    {
+        const LSEQ aSeq = aLayers.Seq();
+        const LSEQ bSeq = bLayers.Seq();
+
+        // Sets of different bit length can hold the same layers
+        if( aSeq != bSeq )
+            return aSeq < bSeq;
+    }
 
     // Separate teardrop areas from non-teardrop areas
     if( a->IsTeardropArea() != b->IsTeardropArea() )
@@ -329,8 +342,8 @@ bool ZONE::cmp_zones::operator()( const ZONE* a, const ZONE* b ) const
             return cmp < 0;
     }
 
-    if( a->GetZoneName() != b->GetZoneName() )
-        return StrNumCmp( a->GetZoneName(), b->GetZoneName() ) < 0;
+    if( int cmp = StrNumCmpStrict( a->GetZoneName(), b->GetZoneName() ) )
+        return cmp < 0;
 
     if( a->GetIsRuleArea() != b->GetIsRuleArea() )
         return a->GetIsRuleArea() < b->GetIsRuleArea();
@@ -342,8 +355,8 @@ bool ZONE::cmp_zones::operator()( const ZONE* a, const ZONE* b ) const
 
         if( a->GetPlacementAreaEnabled() )
         {
-            if( a->GetPlacementAreaSource() != b->GetPlacementAreaSource() )
-                return StrNumCmp( a->GetPlacementAreaSource(), b->GetPlacementAreaSource() ) < 0;
+            if( int cmp = StrNumCmpStrict( a->GetPlacementAreaSource(), b->GetPlacementAreaSource() ) )
+                return cmp < 0;
         }
         else
         {

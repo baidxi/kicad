@@ -17,6 +17,7 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include <tuple>
 #include <qa_utils/wx_utils/unit_test_utils.h>
 #include <pcbnew_utils/board_test_utils.h>
 #include <board.h>
@@ -26,6 +27,7 @@
 #include <pcb_track.h>
 #include <pcb_marker.h>
 #include <footprint.h>
+#include <zone.h>
 #include <drc/drc_engine.h>
 #include <drc/drc_item.h>
 #include <drc/drc_rule_parser.h>
@@ -101,7 +103,7 @@ BOOST_FIXTURE_TEST_CASE( DRCFalsePositiveRegressions, DRC_REGRESSION_TEST_FIXTUR
                         violations.push_back( *aItem );
                 } );
 
-        bds.m_DRCEngine->RunTests( EDA_UNITS::MM, true, false );
+        bds.m_DRCEngine->RunTests( EDA_UNITS::MM, REPORT_ALL_TRACK_ERRORS, !CHECK_PARITY, nullptr );
 
         if( violations.empty() )
         {
@@ -197,7 +199,7 @@ BOOST_FIXTURE_TEST_CASE( DRCFalseNegativeRegressions, DRC_REGRESSION_TEST_FIXTUR
                     }
                 } );
 
-        bds.m_DRCEngine->RunTests( EDA_UNITS::MM, true, false );
+        bds.m_DRCEngine->RunTests( EDA_UNITS::MM, REPORT_ALL_TRACK_ERRORS, !CHECK_PARITY, nullptr );
 
         if( violations.size() == expectedErrors )
         {
@@ -263,7 +265,7 @@ BOOST_FIXTURE_TEST_CASE( DRCZoneFalsePositiveRegressions, DRC_REGRESSION_TEST_FI
                         violations.push_back( *aItem );
                 } );
 
-        bds.m_DRCEngine->RunTests( EDA_UNITS::MM, true, false );
+        bds.m_DRCEngine->RunTests( EDA_UNITS::MM, REPORT_ALL_TRACK_ERRORS, !CHECK_PARITY, nullptr );
 
         if( violations.empty() )
         {
@@ -321,7 +323,7 @@ BOOST_FIXTURE_TEST_CASE( DRCTeardropOverCopperField, DRC_REGRESSION_TEST_FIXTURE
                 violations.push_back( *aItem );
             } );
 
-    bds.m_DRCEngine->RunTests( EDA_UNITS::MM, true, false );
+    bds.m_DRCEngine->RunTests( EDA_UNITS::MM, REPORT_ALL_TRACK_ERRORS, !CHECK_PARITY, nullptr );
 
     BOARD_RC_ITEM_RESOLVER resolver( *m_board );
 
@@ -387,7 +389,7 @@ BOOST_FIXTURE_TEST_CASE( DRCHoleToHoleReportsRuleValue, DRC_REGRESSION_TEST_FIXT
                     violations.push_back( *aItem );
             } );
 
-    bds.m_DRCEngine->RunTests( EDA_UNITS::MM, true, false );
+    bds.m_DRCEngine->RunTests( EDA_UNITS::MM, REPORT_ALL_TRACK_ERRORS, !CHECK_PARITY, nullptr );
 
     BOOST_REQUIRE_MESSAGE( !violations.empty(), "Expected at least one hole-to-hole violation" );
 
@@ -416,6 +418,8 @@ BOOST_FIXTURE_TEST_CASE( DRCHoleToHoleReportsRuleValue, DRC_REGRESSION_TEST_FIXT
 
 BOOST_FIXTURE_TEST_CASE( DRCAssertionHonorsRuleLayer, DRC_REGRESSION_TEST_FIXTURE )
 {
+    NULL_REPORTER devnull;
+
     // An assertion rule limited to F.Cu must not test tracks on other layers
 
     KI_TEST::LoadBoard( m_settingsManager, "issue17967/issue17967", m_board );
@@ -443,9 +447,101 @@ BOOST_FIXTURE_TEST_CASE( DRCAssertionHonorsRuleLayer, DRC_REGRESSION_TEST_FIXTUR
                         frontFailures++;
                     else
                         otherFailures++;
-                } );
+                },
+                &devnull );
     }
 
     BOOST_CHECK_GT( frontFailures, 0 );
     BOOST_CHECK_EQUAL( otherFailures, 0 );
+}
+
+
+BOOST_AUTO_TEST_CASE( PadViaClearanceDeDuplication )
+{
+    for( bool noNets : { false/*, true*/ } )
+    {
+        SETTINGS_MANAGER       settings;
+        std::unique_ptr<BOARD> board;
+
+        KI_TEST::LoadBoard( settings, "padvia", board );
+
+        if( noNets )
+        {
+            for( FOOTPRINT* fp : board->Footprints() )
+            {
+                for( PAD* pad : fp->Pads() )
+                    pad->SetNetCode( 0 );
+            }
+
+            for( PCB_TRACK* track : board->Tracks() )
+                track->SetNetCode( 0 );
+
+            board->BuildConnectivity();
+        }
+
+        int                         clearanceViolations = 0;
+        int                         holeClearanceViolations = 0;
+        std::shared_ptr<DRC_ENGINE> drcEngine = board->GetDesignSettings().m_DRCEngine;
+
+        drcEngine->SetViolationHandler(
+                [&]( const std::shared_ptr<DRC_ITEM>& item, const VECTOR2I&, int layer,
+                     const std::function<void( PCB_MARKER* )>& )
+                {
+                    if( item->GetErrorCode() == DRCE_CLEARANCE )
+                    {
+                        ++clearanceViolations;
+                    }
+                    else if( item->GetErrorCode() == DRCE_HOLE_CLEARANCE )
+                    {
+                        ++holeClearanceViolations;
+                    }
+                    else if( item->GetErrorCode() == DRCE_EDGE_CLEARANCE )
+                    {
+                        BOOST_ERROR( "Board has no silk layers; it shouldn't be generating silk:edge collisions" );
+                    }
+                } );
+
+        drcEngine->RunTests( EDA_UNITS::MM, REPORT_ALL_TRACK_ERRORS, !CHECK_PARITY, nullptr );
+
+        BOOST_CHECK_EQUAL( clearanceViolations, noNets ? 0 : 1 );
+        BOOST_CHECK_EQUAL( holeClearanceViolations, 2 );
+    }
+}
+
+
+BOOST_FIXTURE_TEST_CASE( DRCZoneFillNestedInOtherNetFill, DRC_REGRESSION_TEST_FIXTURE )
+{
+    // +3V3 pour dragged into solid GND copper after the last fill, every boundary beyond clearance
+    KI_TEST::LoadBoard( m_settingsManager, "issue16182", m_board );
+
+    ZONE* power = nullptr;
+    ZONE* ground = nullptr;
+
+    for( ZONE* zone : m_board->Zones() )
+    {
+        if( zone->GetNetname() == wxT( "+3V3" ) )
+            power = zone;
+        else if( zone->GetZoneName() == wxT( "outer_pour" ) )
+            ground = zone;
+    }
+
+    BOOST_REQUIRE( power && ground );
+    power->Move( VECTOR2I( pcbIUScale.mmToIU( 6.94 ), pcbIUScale.mmToIU( 24.45 ) ) );
+
+    BOARD_DESIGN_SETTINGS& bds = m_board->GetDesignSettings();
+    bool                   shorted = false;
+
+    bds.m_DRCEngine->SetViolationHandler(
+            [&]( const std::shared_ptr<DRC_ITEM>& aItem, const VECTOR2I&, int,
+                 const std::function<void( PCB_MARKER* )>& )
+            {
+                std::set<KIID> ids = { aItem->GetMainItemID(), aItem->GetAuxItemID() };
+
+                if( aItem->GetErrorCode() == DRCE_CLEARANCE && ids == std::set<KIID>{ power->m_Uuid, ground->m_Uuid } )
+                    shorted = true;
+            } );
+
+    bds.m_DRCEngine->RunTests( EDA_UNITS::MM, true, false, nullptr );
+
+    BOOST_CHECK( shorted );
 }

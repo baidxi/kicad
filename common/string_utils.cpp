@@ -993,6 +993,18 @@ int StrNumCmp( const wxString& aString1, const wxString& aString2, CMP_T aCaseSe
 }
 
 
+int StrNumCmpStrict( const wxString& aString1, const wxString& aString2 )
+{
+    if( aString1 == aString2 )
+        return 0;
+
+    if( int cmp = StrNumCmp( aString1, aString2 ) )
+        return cmp;
+
+    return aString1.Cmp( aString2 );
+}
+
+
 bool WildCompareString( const wxString& pattern, const wxString& string_to_tst, bool case_sensitive )
 {
     const wxChar* cp = nullptr;
@@ -1595,6 +1607,10 @@ void StripTrailingZeros( wxString& aStringValue, unsigned aTrailingZeroAllowed )
 std::string FormatDouble2Str( double aValue )
 {
     std::string buf;
+
+    // Ten significant digits would round these past DBL_MAX and the reader rejects that
+    if( std::fabs( aValue ) >= 1.7976931345e308 )
+        return fmt::format( "{}", aValue );
 
     if( aValue != 0.0 && std::fabs( aValue ) <= 0.0001 )
     {

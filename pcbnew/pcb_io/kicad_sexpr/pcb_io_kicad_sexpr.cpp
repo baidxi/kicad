@@ -98,7 +98,7 @@ void FP_CACHE::Save( FOOTPRINT* aFootprintFilter )
 {
     m_cache_timestamp = 0;
 
-    if( !m_lib_path.DirExists() && !m_lib_path.Mkdir() )
+    if( !m_lib_path.DirExists() && !m_lib_path.Mkdir( wxS_DIR_DEFAULT, wxPATH_MKDIR_FULL ) )
         THROW_IO_ERRORF( _( "Cannot create footprint library '%s'." ), m_lib_raw_path );
 
     if( !m_lib_path.IsDirWritable() )
@@ -744,6 +744,29 @@ void PCB_IO_KICAD_SEXPR::formatDrillSymbolProfile( const BOARD_DESIGN_SETTINGS& 
     m_out->Print( "(width %s)", formatInternalUnits( profile.GetSymbolWidth() ).c_str() );
     KICAD_FORMAT::FormatBool( m_out, "freeze_assignments", profile.GetFreezeAssignments() );
 
+    if( profile.GetPlatedTolerance() || profile.GetNonPlatedTolerance() || !profile.ToleranceOverrides().empty() )
+    {
+        m_out->Print( "(tolerance" );
+
+        for( const auto& [token, tol] : { std::pair{ "plated", profile.GetPlatedTolerance() },
+                                          std::pair{ "non_plated", profile.GetNonPlatedTolerance() } } )
+        {
+            if( tol )
+            {
+                m_out->Print( "(%s %s %s)", token, formatInternalUnits( tol->m_Plus ).c_str(),
+                              formatInternalUnits( tol->m_Minus ).c_str() );
+            }
+        }
+
+        for( const auto& [key, tol] : profile.ToleranceOverrides() )
+        {
+            m_out->Print( "(drill %s %s %s %s)", key.first ? "non_plated" : "plated",
+                          formatInternalUnits( key.second ).c_str(), formatInternalUnits( tol.m_Plus ).c_str(),
+                          formatInternalUnits( tol.m_Minus ).c_str() );
+        }
+
+        m_out->Print( ")" );
+    }
 
     for( const auto& [key, assignment] : profile.Assignments() )
     {
@@ -4160,11 +4183,15 @@ void PCB_IO_KICAD_SEXPR::FootprintSave( const wxString& aLibraryPath, const FOOT
     {
         if( !m_cache->Exists() )
         {
+            // Nobody can agree to create it headless, and returning would pass for a save
+            if( !Pgm().IsGUI() )
+                THROW_IO_ERRORF( _( "Library '%s' does not exist." ), libPath );
+
             const wxString msg = wxString::Format( _( "Library '%s' does not exist.\n"
                                                       "Would you like to create it?"),
                                                       libPath );
 
-            if( !Pgm().IsGUI() || wxMessageBox( msg, _( "Library Not Found" ), wxYES_NO | wxICON_QUESTION ) != wxYES )
+            if( wxMessageBox( msg, _( "Library Not Found" ), wxYES_NO | wxICON_QUESTION ) != wxYES )
                 return;
 
             // Save throws its own IO_ERROR on failure, so no need to recreate here

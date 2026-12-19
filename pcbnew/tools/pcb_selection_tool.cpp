@@ -25,6 +25,7 @@
 #include <functional>
 #include <stack>
 #include <unordered_map>
+#include <utility>
 using namespace std::placeholders;
 
 #include <advanced_config.h>
@@ -1892,6 +1893,24 @@ std::vector<BOARD_ITEM*> PCB_SELECTION_TOOL::CollectMultiple( KIGFX::PREVIEW::SE
 }
 
 
+std::optional<SHAPE_LINE_CHAIN> PCB_SELECTION_TOOL::TakeLastAreaOutline()
+{
+    return std::exchange( m_lastAreaOutline, std::nullopt );
+}
+
+
+static SHAPE_LINE_CHAIN areaOutline( KIGFX::PREVIEW::SELECTION_AREA& aArea )
+{
+    if( aArea.GetMode() == SELECTION_MODE::INSIDE_LASSO || aArea.GetMode() == SELECTION_MODE::TOUCHING_LASSO )
+        return aArea.GetPoly();
+
+    VECTOR2I origin = aArea.GetOrigin();
+    VECTOR2I end = aArea.GetEnd();
+
+    return SHAPE_LINE_CHAIN( { origin, VECTOR2I( end.x, origin.y ), end, VECTOR2I( origin.x, end.y ) }, true );
+}
+
+
 void PCB_SELECTION_TOOL::SelectMultiple( KIGFX::PREVIEW::SELECTION_AREA& aArea, bool aSubtractive,
                                          bool aExclusiveOr )
 {
@@ -1913,6 +1932,11 @@ void PCB_SELECTION_TOOL::SelectMultiple( KIGFX::PREVIEW::SELECTION_AREA& aArea, 
     }
 
     m_selection.SetIsHover( false );
+
+    if( anyAdded && !aSubtractive && !aExclusiveOr )
+        m_lastAreaOutline = areaOutline( aArea );
+    else
+        m_lastAreaOutline.reset();
 
     // Inform other potentially interested tools
     if( anyAdded )
@@ -5346,8 +5370,7 @@ void PCB_SELECTION_TOOL::FilterCollectorForHierarchy( GENERAL_COLLECTOR& aCollec
 
         // If any element is a member of a group, replace those elements with the top containing
         // group.  Exception: generators that mark their children as individually selectable
-        // (e.g. via stitching) — keep the child and drop the parent generator from the
-        // collector so the child wins over the surrounding generator shape.
+        // (e.g. via stitching) — a point selection keeps the child instead.
         PCB_GENERATOR* selectableParent = nullptr;
 
         if( EDA_GROUP* parent = item->GetParentGroup() )
@@ -5377,17 +5400,31 @@ void PCB_SELECTION_TOOL::FilterCollectorForHierarchy( GENERAL_COLLECTOR& aCollec
         }
         else
         {
+            int parentIdx = -1;
+
             for( int k = aCollector.GetCount() - 1; k >= 0; --k )
             {
                 if( aCollector[k] == selectableParent )
                 {
-                    aCollector.Remove( k );
-
-                    if( k < j )
-                        --j;
-
+                    parentIdx = k;
                     break;
                 }
+            }
+
+            // An area selection takes the generator, so its shape is not left behind while
+            // its children move.
+            if( aMultiselect && parentIdx >= 0 )
+            {
+                aCollector.Remove( item );
+                continue;
+            }
+
+            if( parentIdx >= 0 )
+            {
+                aCollector.Remove( parentIdx );
+
+                if( parentIdx < j )
+                    --j;
             }
         }
 
